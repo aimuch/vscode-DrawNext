@@ -26,7 +26,7 @@ DrawNext 是一个全功能 AI 驱动的工程架构与硬件图表 VS Code 插�
 code --install-extension drawnext-0.6.0.vsix
 ```
 
-安装包默认保持超轻量（约 1.7 MB，已内嵌 Mermaid）；如需在无外网环境下使用 draw.io，可在设置抽屉中一键**下载或导入官方 `draw.war` / `.zip` 离线引擎包**（由本地 `127.0.0.1` 服务加载），见下文“渲染方式与隐私”。
+安装包默认保持超轻量（约 1.7 MB，已内嵌 Mermaid）；如需在无外网环境下使用 draw.io，可在设置抽屉中一键**下载或导入官方离线引擎包（`.zip` / `.war`）**（由本地 `127.0.0.1` 服务加载），见下文“渲染方式与隐私”。
 
 ## 功能
 
@@ -52,7 +52,7 @@ code --install-extension drawnext-0.6.0.vsix
 - **自定义图形库**：通过 `drawNext.drawio.customLibraries` 配置工作区内的 `<mxlibrary>` `.xml` 文件或 HTTPS 地址，打开编辑器时自动挂载到左侧元件栏。
 - **纯净界面（默认隐藏右下角 GitHub 图标）**：默认隐藏 draw.io 界面右下角的 GitHub 徽标小图标，需要时可在设置抽屉或 `drawNext.drawio.hideGithubIcon` 中随时开关。
 - **架构与代码双向链接（Code Links）**：在 draw.io 节点标签或链接中写入 `#类名`、`#函数名` 或 `src/path/file.ts:42`，即可通过状态栏 `$(link) 代码链接` 或 `DrawNext: 跳转 Draw.io 代码链接…` 直接跳转到工作区源码定义；也可使用 `DrawNext: 向 Draw.io 插入工作区代码符号…` 搜索并将工作区符号一键插入画布。
-- **按需离线引擎包（Offline Pack）与多页/PDF 导出**：支持在设置抽屉中一键下载或导入本地 `.war` / `.zip` 离线引擎包（`drawNext.drawio.offlineMode`），完全断网也能流畅编辑；支持直接导出零依赖矢量尺寸对齐的 **PDF**（`DrawNext: 将 Draw.io 图表导出为 PDF`）以及多页 `<diagram>` 批量导出（`DrawNext: 批量导出 Draw.io 所有页面…`）。
+- **按需离线引擎包（Offline Pack）与多页/PDF 导出**：支持在设置抽屉中一键下载或导入本地 `.war` / `.zip` 离线引擎包（`drawNext.drawio.offlineMode`），完全断网也能流畅编辑；draw.io 有新版本时会提示更新一次（每周最多检查一次，`offline` 模式下不联网检查）；支持直接导出零依赖、页面尺寸与图表一致的 **PDF**（内嵌高清位图）（`DrawNext: 将 Draw.io 图表导出为 PDF`）以及多页 `<diagram>` 批量导出（`DrawNext: 批量导出 Draw.io 所有页面…`）。
 
 ### Git 图表视觉对比（Visual Diagram Diff）与代码反向建模
 - **Git 视觉对比与分支级批量审阅（`DrawNext: 与 Git HEAD 进行图表视觉对比` / `分支级批量图表视觉审阅…`）**：在源代码管理（SCM）右键图表文件或通过侧边栏「工作区图表」顶部的分支对比按钮，即可对比 `HEAD`、`HEAD~1` 或任意分支（如 `main`），支持**分支修改队列逐张审阅**、**多页 Draw.io 页签切换与联合坐标对齐**、**并排同步光标缩放平移（Side-by-Side）**、**拉帘滑动对比（Swipe）**以及**半透明叠影 + 像素级差异高亮（Onion / Pixel Diff）**。工具栏「改动」（或按 `C`）会列出新增、删除和修改的节点与连线，点击即可在图中定位。
@@ -63,10 +63,12 @@ code --install-extension drawnext-0.6.0.vsix
 
 ### Mermaid 与 PlantUML 实时预览与编辑智能
 - 用 `Cmd/Ctrl+K V`、`Alt+D`（在侧边打开）或 `Cmd/Ctrl+Shift+V` 打开预览，也可以点击编辑器右上角按钮或图表上方的 **CodeLens 快捷操作**。
-- **单面板动态跟随与固定（Pin）**：预览窗口默认自动跟随当前切换到的 Mermaid / PlantUML 文件；点击工具栏「固定（Pin）」按钮可将其锁定到当前文件以便并排对比。
+- **单面板动态跟随与固定（Pin）**：预览窗口默认自动跟随当前切换到的 Mermaid / PlantUML 文件；在「更多」菜单点击「固定」可将其锁定到当前文件以便并排对比。
 - 边输入边刷新：渲染快的图随输入实时更新，慢的图在停顿后更新。语法错误时保留上一次成功渲染的图，并在编辑器对应行标出**红色波浪线诊断**（同步到「问题」面板）。
+- **悬浮工具栏**：半透明工具栏浮在图的下方，只保留缩放、查找、导出和「更多」，其余操作都在「更多」菜单里，快捷键不变。
+- **统一的图表主题与连线样式**：预览、Markdown、视觉对比和 AI 工坊使用同一套系统字体、圆角、细线的配色，DOT 与 WaveDrom 也有深色版本（导出仍为浅色）；连线可选圆角折线、直角折线、平滑曲线或斜线。
 - 支持缩放（工具栏、`Ctrl/Cmd+滚轮`、触控板双指缩放、`+` / `-` / `0` 键）、拖拽平移、适应窗口（`f` 键）、适应宽度（`w` 键），以及**背景切换**（自动 / 浅色 / 深色 / 透明棋盘格）。
-- **交互式缩略图导航（Minimap）与图内文本搜索**：点击工具栏「缩略图」（或按 `m` 键）开启鹰眼缩略图拖拽定位大图；按 `Cmd/Ctrl+F` 或 `/` 在预览图内实时搜索高亮节点文字并自动居中定位匹配项。
+- **交互式缩略图导航（Minimap）与图内文本搜索**：在「更多」菜单点击「缩略图」（或按 `m` 键）开启鹰眼缩略图拖拽定位大图；按 `Cmd/Ctrl+F` 或 `/` 在预览图内实时搜索高亮节点文字并自动居中定位匹配项。
 - **节点关系追踪**：单击节点即可高亮与它相连的节点和连线，其余部分变暗；可切换「全部关系 / 上游 / 下游」，或展开「完整链路」查看间接依赖。支持 Mermaid 流程图、类图、状态图、ER 图，以及 PlantUML 类图、Graphviz DOT 和 D2。
 - **命令面板**：在预览中按 `?`，用一个搜索框找到所有预览操作和图中的任意节点。
 - **双击反向跳转源码 & 代码链接跳转**：双击预览中的节点自动定位源码行；按住 `Cmd/Ctrl+单击` 节点（或双击 `#Symbol` / `path/file.ts:10` 标签）可直接跳转到工作区对应的类/函数定义或文件行。
@@ -75,7 +77,7 @@ code --install-extension drawnext-0.6.0.vsix
 - **从图片逆向提取源码**：在资源管理器右键 `.svg` / `.png` 图片（或通过右上角菜单）执行 `DrawNext: 提取图片中内嵌的图表源码`，即可解码还原内嵌的 Draw.io XML 或 PlantUML 源码（`<!--SRC=[...]-->`）。
 - 一个 PlantUML 文件包含多个 `@startuml … @enduml` 块或 `newpage` 多页时，预览自动跟随光标所在块，也可通过工具栏 `◀` / `▶`（或 `[` / `]` 键）翻页切换。
 - 提供语法高亮、**上下文智能补全（IntelliSense：关键字、`!theme` 主题、`skinparam` 属性、PlantUML `<C4/...>` / `<awslib/...>` 标准库及已声明节点 ID）**、**C4 宏参数签名提示（Signature Help）与悬停文档/缩略图预览（Hover）**、**`F2` 作用域安全重命名（Rename Symbol）**、**内联取色器（Color Picker）**、**语法错误一键快速修复（Quick Fix）**、**可点击 `!include` / 代码路径链接（Document Links）**、**一键代码格式化（`Shift+Alt+F`）**、**代码片段补全（Snippets）**与**文档大纲（Outline / Breadcrumbs）**。
-- **全屏演示与聚光灯模式（Presentation & Spotlight）**：在预览窗口点击「演示（Present）」或按 `p` 键进入无干扰演示视图，点击任意节点/子图即可聚光灯高亮并压暗周围元素，配合**激光笔（Laser / Shift 键）**轻松开展架构评审。
+- **全屏演示与聚光灯模式（Presentation & Spotlight）**：在「更多」菜单点击「演示」或按 `p` 键，预览会占满整个屏幕，退出后恢复原来的窗口布局；点击任意节点/子图即可聚光灯高亮并压暗周围元素，配合**激光笔（Laser / Shift 键）**轻松开展架构评审。
 - **多格式双向互转与 PDF 导出**：不仅支持将 Mermaid（流程图、时序图、状态图、类图 `classDiagram`、ER 图 `erDiagram`、思维导图 `mindmap`）转为原生可编辑的 Draw.io 图表，还支持 **PlantUML ↔ Mermaid 双向互转**（`DrawNext: 将 PlantUML 转换为 Mermaid` / `将 Mermaid 转换为 PlantUML`）以及一键 **PDF 导出**。
 - 重新打开 VS Code 后，预览窗口会自动恢复。
 
@@ -83,8 +85,8 @@ code --install-extension drawnext-0.6.0.vsix
 内置 Markdown 预览支持直接渲染 ```` ```mermaid ```` 以及 ```` ```plantuml ```` / ```` ```puml ```` 代码块，鼠标悬停图表右上角会浮现交互式缩放工具条（支持 `−` / `100%` / `+`、`Ctrl/Cmd/Alt+滚轮` 缩放与拖拽平移），编辑器里也有对应的语法高亮与 CodeLens 入口。可分别用 `drawNext.markdown.mermaid` 和 `drawNext.markdown.plantuml` 开关。
 
 ### 新建图表、设置抽屉与实时中英文切换
-- **侧滑设置抽屉（`DrawNext: 打开 DrawNext 设置抽屉`）**：在 Draw.io 编辑器标题栏右上角点击齿轮图标 `⚙`、在图表预览工具栏最右侧点击 `⚙`，或在彩色 DrawNext 快捷菜单中选择「DrawNext 设置…」，即可从右侧滑出可视化设置抽屉，一站式调整 Draw.io 主题/布局/配色、Mermaid 主题、PNG 倍率、PlantUML 渲染方式与保存自动导出。
-- **独立中英文实时切换（`中 / EN`）**：无需修改 VS Code 全局语言或重启编辑器，直接在设置抽屉顶部点击 `中 | EN`（或修改 `drawNext.language` 为 `Auto` / `Simplified Chinese` / `English`），插件界面、CodeLens、预览工具栏以及内嵌 Draw.io 编辑器会立即同步切换中英文。
+- **侧滑设置抽屉（`DrawNext: 打开 DrawNext 设置抽屉`）**：在 Draw.io 编辑器标题栏右上角点击齿轮图标 `⚙`、在图表预览的「更多」菜单中选择「设置」，或在彩色 DrawNext 快捷菜单中选择「DrawNext 设置…」，即可从右侧滑出可视化设置抽屉，分页调整语言、AI、Draw.io、图表预览（主题、风格、连线样式、PNG 倍率）以及 PlantUML 与 Markdown，也可以在搜索框里跨页查找。
+- **独立中英文实时切换**：无需修改 VS Code 全局语言或重启编辑器，直接在设置抽屉的「语言」页切换（或修改 `drawNext.language` 为 `Auto` / `Simplified Chinese` / `English`），插件界面、CodeLens、预览工具栏以及内嵌 Draw.io 编辑器会立即同步切换中英文。
 - 编辑器右上角标题栏默认常驻一个彩色的 **DrawNext 图标**（可通过 `drawNext.toolbar.showQuickMenu` 关闭），在任何页面点击都可快速新建图表、选择模板、打开设置抽屉，或将当前 `.svg` / `.png` / `.xml` 文件用 Draw.io 打开；打开图表页时右上角还会直接显示专属操作图标（预览、导出 SVG/PNG、复制 PNG、转 Draw.io、以文本打开、设置抽屉）。
 
 命令面板（`Cmd/Ctrl+Shift+P`）里也有以下命令：
@@ -114,14 +116,15 @@ code --install-extension drawnext-0.6.0.vsix
 | --- | --- | --- |
 | `drawNext.language` | `"Auto"` | 插件界面、设置抽屉与内嵌 draw.io 的显示语言：`"Auto"`（跟随 VS Code）/ `"Simplified Chinese"` / `"English"` |
 | `drawNext.drawio.url` | `https://embed.diagrams.net/` | draw.io 嵌入应用地址 |
-| `drawNext.drawio.ui` | `kennedy` | draw.io 界面主题：`kennedy` / `min` / `atlas` / `sketch` / `simple` |
+| `drawNext.drawio.ui` | `fusion` | draw.io 界面主题：`fusion`（draw.io 33 的新界面；公开源码不含它，使用离线包时自动改用包内自带的界面）/ `kennedy` / `min` / `atlas` / `sketch` / `simple` |
 | `drawNext.drawio.theme` | `auto` | `auto` / `light` / `dark` |
 | `drawNext.drawio.hideGithubIcon` | `true` | 隐藏内嵌 draw.io 界面右下角的 GitHub 小图标 |
 | `drawNext.drawio.config` | `{}` | 额外的 [draw.io 配置](https://www.drawio.com/doc/faq/configure-diagram-editor) |
 | `drawNext.drawio.customLibraries` | `[]` | 自动挂载到 draw.io 左侧面板的 `<mxlibrary>` 文件路径或 HTTPS 地址 |
 | `drawNext.drawio.svgColorScheme` | `auto` | `.drawio.svg` 和「导出为 SVG」的配色：`auto` 自适应查看者的深浅色模式（draw.io 默认），`light` / `dark` 固定配色 |
 | `drawNext.drawio.vscodeShortcuts` | `true` | 焦点在 draw.io 编辑器里时，把常用 VS Code 快捷键交给 VS Code 处理 |
-| `drawNext.mermaid.theme` | `auto` | `auto` / `default` / `dark` / `forest` / `neutral` / `base` |
+| `drawNext.mermaid.theme` | `auto` | `auto`（DrawNext 主题，跟随深浅色）/ `classic`（Mermaid 原版配色，跟随深浅色）/ `default` / `dark` / `forest` / `neutral` / `base`；图表源码里指定的配色始终优先 |
+| `drawNext.mermaid.lines` | `rounded` | 流程图、类图、状态图和 ER 图的连线：`rounded` 圆角折线 / `orthogonal` 直角折线 / `curved` 平滑曲线 / `oblique` 斜线；图表源码里的 `curve` 优先 |
 | `drawNext.markdown.mermaid` | `true` | 在 Markdown 预览中渲染 Mermaid |
 | `drawNext.markdown.plantuml` | `true` | 在 Markdown 预览中渲染 PlantUML（```` ```plantuml ```` / ```` ```puml ````） |
 | `drawNext.plantuml.render` | `auto` | `auto` / `local` / `server` |

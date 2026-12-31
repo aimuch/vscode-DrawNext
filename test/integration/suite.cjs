@@ -6,6 +6,7 @@ const path = require('node:path');
 const vscode = require('vscode');
 
 const workspace = process.env.DRAWNEXT_IT_WORKSPACE;
+const PORT = process.env.DRAWNEXT_IT_PORT;
 const file = (name) => vscode.Uri.file(path.join(workspace, name));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -366,7 +367,7 @@ test('.drawio.png opens in draw.io, edits rewrite valid PNG with embedded diagra
 // Real input is sent through the Chrome DevTools protocol (runTest.mjs opens port 9339).
 
 async function devtools() {
-  const targets = await (await fetch('http://127.0.0.1:9339/json')).json();
+  const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
   const page = targets.find((t) => t.type === 'page' && /workbench/.test(t.url));
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -386,7 +387,7 @@ async function devtools() {
       pending.set(n, (m) => (m.error ? reject(new Error(JSON.stringify(m.error))) : resolve(m.result)));
       ws.send(JSON.stringify({ id: n, method, params }));
     });
-  const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+  const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
   return {
     close: () => ws.close(),
     evaluate,
@@ -520,7 +521,7 @@ test('IntelliSense, formatting, URL generation, batch export, source extraction 
 });
 
 async function evalInTarget(predicate, expression) {
-  const targets = await (await fetch('http://127.0.0.1:9339/json')).json();
+  const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
   const target = targets.find((t) => predicate(t) && t.webSocketDebuggerUrl);
   if (!target) {
     return undefined;
@@ -538,7 +539,7 @@ async function evalInTarget(predicate, expression) {
           m.error ? reject(new Error(JSON.stringify(m.error))) : resolve(m.result);
         }
       };
-      ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
+      ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
     });
     return res.result.value;
   } finally {
@@ -577,7 +578,7 @@ test('Settings Drawer, runtime Chinese/English switching, and Draw.io GitHub bad
     await waitFor(
       'Settings Drawer active in Draw.io webview',
       async () => {
-        const targets = await (await fetch('http://127.0.0.1:9339/json')).json();
+        const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
         for (const t of targets.filter((x) => /vscode-webview/.test(x.url || '') && x.webSocketDebuggerUrl)) {
           const val = await evalInTarget(
             (cand) => cand.id === t.id,
@@ -600,7 +601,7 @@ test('Settings Drawer, runtime Chinese/English switching, and Draw.io GitHub bad
       () => drawioOf(uri)?.loads > beforeZhLoads && drawioOf(uri)?.phase === 'ready',
       45000,
     );
-    const zhDrawioTarget = (await (await fetch('http://127.0.0.1:9339/json')).json()).find((t) => /embed\.diagrams\.net/.test(t.url || ''));
+    const zhDrawioTarget = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find((t) => /embed\.diagrams\.net/.test(t.url || ''));
     if (zhDrawioTarget) {
       assert.match(zhDrawioTarget.url, /lang=zh\b/, 'draw.io iframe switched to lang=zh');
     }
@@ -860,6 +861,7 @@ test('v0.3 language intelligence, converters, PDF/multi-page export, code-to-dia
     await waitFor('visual diff webview ready', () => api.diagnostics.visualDiffs().some((d) => d.ready), 15000);
 
     // Presentation mode toggle in Mermaid preview
+    await vscode.workspace.getConfiguration('zenMode').update('fullScreen', false, vscode.ConfigurationTarget.Global);
     const mmdDoc = await vscode.workspace.openTextDocument(file('flowchart.mmd'));
     await vscode.window.showTextDocument(mmdDoc, vscode.ViewColumn.One);
     await vscode.commands.executeCommand('drawNext.preview.openToSide');
@@ -867,7 +869,7 @@ test('v0.3 language intelligence, converters, PDF/multi-page export, code-to-dia
     const toggledPresent = await waitFor(
       'presentation mode toggled in preview webview',
       async () => {
-        const targets = await (await fetch('http://127.0.0.1:9339/json')).json();
+        const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
         for (const t of targets.filter((x) => /vscode-webview/.test(x.url || '') && x.webSocketDebuggerUrl)) {
           const ok = await evalInTarget(
             (cand) => cand.id === t.id,
@@ -909,7 +911,7 @@ async function inWebview(what, body, timeout = 10000) {
   return waitFor(
     what,
     async () => {
-      const targets = await (await fetch('http://127.0.0.1:9339/json')).json();
+      const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
       for (const t of targets.filter((x) => /vscode-webview/.test(x.url || '') && x.webSocketDebuggerUrl)) {
         const value = await evalInTarget(
           (cand) => cand.id === t.id,
@@ -1493,9 +1495,101 @@ test('v0.6: D2 live preview, Markdown ```d2 & publish compiler, cross-diagram se
   }
 });
 
+test('large flowcharts render, and images too big for the browser are exported at a smaller scale', async () => {
+  const uri = file('huge.mmd');
+  const outDir = vscode.Uri.file(fs.mkdtempSync(path.join(workspace, 'huge-out-')));
+  // 640 connections, and wider than any PNG at the default scale.
+  const chain = Array.from({ length: 640 }, (_, i) => `  N${i}["Processing stage number ${i}"] --> N${i + 1}`);
+  fs.writeFileSync(uri.fsPath, `flowchart LR\n${chain.join('\n')}\n`);
+  try {
+    await editorPreview(uri);
+    assert.ok(previewOf(uri).status.width * 2 > 65535, `width ${previewOf(uri).status.width}`);
+    const [png] = await vscode.commands.executeCommand('drawNext.exportDocumentDiagrams', uri, 'png', outDir);
+    const bytes = fs.readFileSync(png.fsPath);
+    assert.equal(bytes.subarray(1, 4).toString(), 'PNG');
+    assert.ok(bytes.readUInt32BE(16) > 30000 && bytes.readUInt32BE(16) <= 65535, `PNG width ${bytes.readUInt32BE(16)}`);
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    fs.unlinkSync(uri.fsPath);
+    fs.rmSync(outDir.fsPath, { recursive: true, force: true });
+  }
+});
+
+test('line style, floating toolbar, camera moves, settings pages and full-screen presentation work', async () => {
+  const uri = file('look.mmd');
+  fs.writeFileSync(uri.fsPath, 'flowchart TD\n  A --> B\n  A --> C\n  A --> D\n');
+  const cfg = vscode.workspace.getConfiguration('drawNext');
+  // Native full screen would take over the display of whoever runs the tests.
+  const zen = vscode.workspace.getConfiguration('zenMode');
+  await zen.update('fullScreen', false, vscode.ConfigurationTarget.Global);
+  try {
+    const doc = await editorPreview(uri);
+    const lines = () => inWebview('diagram lines', `return [...doc.querySelectorAll('#canvas path[data-points]')].map((p) => p.getAttribute('d')).join('|');`);
+    const seen = new Set([await lines()]);
+    for (const style of ['orthogonal', 'curved', 'oblique']) {
+      const { count } = previewOf(uri).status;
+      await cfg.update('mermaid.lines', style, vscode.ConfigurationTarget.Global);
+      await waitFor(`${style} lines`, () => previewOf(uri).status.count > count, 5000);
+      seen.add(await lines());
+    }
+    assert.equal(seen.size, 4, 'each style draws different lines');
+
+    // The zoom buttons add up while the camera is still moving, and it ends where they say.
+    await inWebview('zoomed in', `if (win.zoomed) return true; if (!doc.getElementById('zoomIn')) return false;
+      doc.querySelector('[data-zoom="100"]').click(); doc.getElementById('zoomIn').click(); doc.getElementById('zoomIn').click(); win.zoomed = true; return true;`);
+    await inWebview('camera arrived', `return doc.getElementById('zoomLabel')?.textContent === '156%' && /scale\\(1\\.5625\\)/.test(doc.getElementById('canvas').style.transform);`);
+
+    // Several scroll events within one frame all count, also when they interrupt a camera move.
+    const scrolled = await inWebview('scrolled', `const canvas = doc.getElementById('canvas'); if (!canvas) return undefined;
+      const pos = () => canvas.style.transform.match(/-?[\\d.]+/g).slice(0, 2).map(Number); const from = pos();
+      const wheel = () => doc.getElementById('stage').dispatchEvent(new win.WheelEvent('wheel', { deltaX: 0, deltaY: 10, bubbles: true, cancelable: true }));
+      wheel(); wheel(); wheel(); return new Promise((done) => win.requestAnimationFrame(() => win.requestAnimationFrame(() => done(from[1] - pos()[1]))));`);
+    assert.ok(Math.abs(scrolled - 30) < 0.01, `scrolled by ${scrolled}`);
+
+    // Moved nodes keep their identity: an edit animates them instead of redrawing from scratch.
+    const { count } = previewOf(uri).status;
+    await replaceAll(doc, 'flowchart TD\n  A --> B\n  A --> C\n  A --> D\n  A --> E\n');
+    await waitFor('edit shown', () => previewOf(uri).status.count > count, 5000);
+    await inWebview('no animation left behind', `return doc.getElementById('canvas') && doc.querySelectorAll('#canvas g.node').length === 5 && doc.getAnimations().length === 0;`);
+
+    // The menu opens above the toolbar and stays inside the panel.
+    const menu = await inWebview('more menu', `const btn = doc.getElementById('moreBtn'); if (!btn) return undefined; const menu = doc.getElementById('moreDropdown');
+      if (menu.hidden) btn.click(); const m = menu.getBoundingClientRect(); const b = btn.getBoundingClientRect(); btn.click();
+      return { above: m.bottom <= b.top, inside: m.left >= 0 && m.right <= win.innerWidth && m.top >= 0 };`);
+    assert.deepEqual(menu, { above: true, inside: true });
+
+    // Settings show one page at a time; a search covers all of them.
+    await inWebview('settings open', `if (!doc.querySelector('#settingsWidget.active')) { doc.getElementById('settingsToggle')?.click(); return false; } return doc.querySelectorAll('#settingsNav button').length > 3;`);
+    const pages = await inWebview('settings pages', `if (!doc.querySelector('#settingsWidget.active')) return undefined;
+      const shown = () => [...doc.querySelectorAll('.settingsSection:not([hidden])')].map((x) => x.id.replace('dgSection-', '')).join();
+      const out = [shown()]; doc.querySelector('#settingsNav [data-target="dgSection-drawio"]').click(); out.push(shown());
+      const search = doc.getElementById('settingsSearch'); search.value = 'mermaid'; search.dispatchEvent(new win.Event('input')); out.push(shown().split(',').length > 1);
+      search.value = ''; search.dispatchEvent(new win.Event('input')); out.push(shown()); doc.getElementById('settingsClose').click(); return out;`);
+    assert.deepEqual(pages, ['preview', 'drawio', true, 'drawio']);
+
+    // Presentation fills the window and gives the layout back.
+    const width = () => inWebview('panel width', `return doc.getElementById('presentToggle') ? win.innerWidth : undefined;`);
+    const before = await width();
+    await inWebview('presentation started', `const b = doc.getElementById('presentToggle'); if (b && !doc.body.classList.contains('presentation-mode')) b.click(); return !!b;`);
+    await waitFor('presentation fills the window', async () => (await width()) > before * 1.5, 5000);
+    await inWebview('presentation ended', `const b = doc.getElementById('exitPresentBtn'); if (b && doc.body.classList.contains('presentation-mode')) b.click(); return !!b;`);
+    await waitFor('layout restored', async () => Math.abs((await width()) - before) < 5, 5000);
+    assert.equal(vscode.window.tabGroups.all.length, 2);
+  } finally {
+    await cfg.update('mermaid.lines', undefined, vscode.ConfigurationTarget.Global);
+    await zen.update('fullScreen', undefined, vscode.ConfigurationTarget.Global);
+    await vscode.commands.executeCommand('workbench.action.files.revert');
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    fs.unlinkSync(uri.fsPath);
+  }
+});
+
 exports.run = async function run() {
   const failures = [];
-  for (const { name, fn } of tests) {
+  // DRAWNEXT_IT_ONLY=<regular expression> runs matching tests only, after the one that activates.
+  const only = new RegExp(process.env.DRAWNEXT_IT_ONLY || '', 'i');
+  const selected = tests.filter(({ name }, i) => i === 0 || only.test(name));
+  for (const { name, fn } of selected) {
     const start = Date.now();
     try {
       await fn();
@@ -1505,7 +1599,7 @@ exports.run = async function run() {
       console.log(`  ✖ ${name}\n      ${String(err && err.stack ? err.stack : err).split('\n').join('\n      ')}`);
     }
   }
-  console.log(`\n  ${tests.length - failures.length} passed, ${failures.length} failed`);
+  console.log(`\n  ${selected.length - failures.length} passed, ${failures.length} failed`);
   if (failures.length) {
     throw new Error(`${failures.length} integration test(s) failed`);
   }

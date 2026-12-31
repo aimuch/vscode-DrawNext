@@ -1,3 +1,4 @@
+import type { MermaidStyle } from '../preview/mermaidStyle';
 import type { SettingsSnapshot } from '../settingsSnapshot';
 import type { WalkthroughStep } from '../walkthrough/walkthroughCore';
 
@@ -15,6 +16,7 @@ export type PreviewRenderState = 'pending' | 'rendered' | 'error' | 'empty';
 /** Discriminated union of all messages sent from the Diagram Preview webview to the Extension Host. */
 export type PreviewToHostMessage =
   | { type: 'ready' }
+  | { type: 'presentation'; on: boolean }
   | {
       type: 'status';
       state: PreviewRenderState;
@@ -29,9 +31,9 @@ export type PreviewToHostMessage =
   | { type: 'snapshot'; rev: number; svg: string }
   | { type: 'toggleLock' }
   | { type: 'navigate'; delta: number }
-  | { type: 'export'; format: 'svg' | 'png' | 'pdf' | 'html'; data: string; width?: number; height?: number }
-  | { type: 'autoExportData'; format: 'svg' | 'png' | 'pdf'; data: string }
-  | { type: 'offscreenRendered'; requestId: number; data?: string; width?: number; height?: number; error?: string }
+  | { type: 'export'; format: 'svg' | 'png' | 'pdf' | 'html'; data: string; width?: number; height?: number; scale?: number }
+  | { type: 'autoExportData'; format: 'svg' | 'png' | 'pdf'; data: string; scale?: number }
+  | { type: 'offscreenRendered'; requestId: number; data?: string; width?: number; height?: number; scale?: number; error?: string }
   | { type: 'copy'; data: string }
   | { type: 'copiedPng' }
   | { type: 'error'; message: string }
@@ -49,15 +51,15 @@ export type HostToPreviewMessage =
   | {
       type: 'mermaid';
       source: string;
-      theme: string;
-      look?: 'classic' | 'handDrawn';
+      style: MermaidStyle;
       rev: number;
       /** Refresh while typing: a syntax error is held back until typing pauses. */
       live: boolean;
-      /** Earlier result for exactly this source, theme and look. */
+      /** Earlier result for exactly this source and style. */
       svg?: string;
     }
-  | { type: 'svg'; svg: string; info: string; canNav: boolean }
+  | { type: 'svg'; svg: string; info: string; canNav: boolean; dark?: boolean; exportSvg?: string }
+  | { type: 'presentation'; on: boolean }
   | {
       type: 'config';
       pngScale: number;
@@ -68,7 +70,7 @@ export type HostToPreviewMessage =
       settings?: SettingsSnapshot;
     }
   | { type: 'silentExport'; format: 'svg' | 'png' | 'pdf' }
-  | { type: 'renderOffscreen'; requestId: number; source: string; theme: string; look?: 'classic' | 'handDrawn'; format: 'svg' | 'png' }
+  | { type: 'renderOffscreen'; requestId: number; source: string; style: MermaidStyle; format: 'svg' | 'png' }
   | { type: 'loading' }
   | { type: 'empty' }
   | { type: 'error'; message: string; live?: boolean }

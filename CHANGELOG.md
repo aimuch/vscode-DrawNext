@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **DrawNext diagram theme**: Mermaid diagrams use the system font, rounded shapes, quiet groups and thin lines in the preview, Markdown, Visual Diff and AI Studio. Colours set in the diagram still win, and `drawNext.mermaid.theme: classic` brings back Mermaid's own colours. DOT and WaveDrom diagrams follow dark themes too; their exports stay light.
+- **Line style (`drawNext.mermaid.lines`)**: Rounded right angles (default), sharp right angles, smooth curves or slanted lines.
+- **Floating toolbar in Diagram Preview**: The diagram gets the whole panel. A translucent bar keeps zoom, find and export; everything else is in its More menu, with unchanged shortcuts.
+- **Smoother motion**: Zoom buttons, fit, search and walkthroughs glide to their target, and nodes of small diagrams move to their new place after an edit. Both respect the reduced-motion setting of the system.
+- **Full-screen presentation**: Presenting fills the screen and restores the previous layout afterwards.
+- **Settings in pages**: One topic at a time instead of one long list; search still covers everything. AI Diagram Studio keeps a readable width on wide panels.
+- **draw.io Fusion interface**: Now the default for `drawNext.drawio.ui`; the five older interfaces remain available.
+- **Offline pack updates**: Settings show the installed draw.io version, and a new release is offered once.
+- **Fixed**: Downloading the draw.io offline pack failed since draw.io 33 stopped publishing `draw.war`; it now uses the official source archive of the latest release. PNG and PDF export of very large diagrams wrote an empty file and still reported success; the scale is now reduced to what fits, with a notice. Flowcharts with 500 or more connections failed to render.
 - **Preview updates while you type**: Diagrams that render quickly refresh with every edit, slow ones wait for a pause. A syntax error only replaces the diagram once it lasts longer than a moment. `drawNext.preview.debounce` is now empty by default, which means automatic; a number still sets a fixed delay.
 - **List of changes in Visual Diff (`C`)**: See added, removed and changed nodes and connections next to the diagrams, and click one to jump to it. Works for the same diagram types as relationship tracing, plus draw.io.
 - **Faster PlantUML with a local jar**: Java starts when a PlantUML file is opened (`drawNext.plantuml.prewarm`), turning a page renders all pages in one run, and edits on a later page reuse a running process.

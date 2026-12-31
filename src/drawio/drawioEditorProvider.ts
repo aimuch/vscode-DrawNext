@@ -1499,7 +1499,7 @@ function buildDrawioUrl(explicitBaseUrl?: string): URL {
     noSaveBtn: '1',
     noExitBtn: '1',
     saveAndExit: '0',
-    ui: cfg.get<string>('drawio.ui', 'kennedy'),
+    ui: cfg.get<string>('drawio.ui', 'fusion'),
     dark: dark ? '1' : '0',
     lang: getDrawioLanguage(),
   };

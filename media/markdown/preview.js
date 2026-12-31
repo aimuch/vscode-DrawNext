@@ -20,13 +20,10 @@
     if (!mermaidUrl) {
       return Promise.reject(new Error('Could not resolve Mermaid script URL.'));
     }
-    loader ??= import(mermaidUrl).then(
-      (module) => module.default,
-      () => {
-        loader = null;
-        throw new Error('Failed to load Mermaid library.');
-      },
-    );
+    loader ??= import(mermaidUrl).catch(() => {
+      loader = null;
+      throw new Error('Failed to load Mermaid library.');
+    });
     return loader;
   }
 
@@ -194,9 +191,10 @@
       return;
     }
 
-    let mermaid;
+    /** @type {any} */
+    let renderer;
     try {
-      mermaid = await ensureMermaid();
+      renderer = await ensureMermaid();
     } catch (err) {
       for (const block of blocks) {
         const pre = document.createElement('pre');
@@ -207,15 +205,16 @@
       return;
     }
 
-    let initializedKey = '';
+    const dark = isDark();
     for (const block of blocks) {
-      const configured = block.dataset.mermaidTheme || 'auto';
-      const look = block.dataset.mermaidLook === 'handDrawn' ? 'handDrawn' : 'classic';
-      if (forceThemeRefresh && configured !== 'auto') {
+      const { mermaidTheme: configured = 'auto', mermaidLook: look, mermaidLines: lines } = block.dataset;
+      const followsPage = configured === 'auto' || configured === 'classic';
+      if (forceThemeRefresh && !followsPage) {
         continue;
       }
-      const theme = configured === 'auto' ? (isDark() ? 'dark' : 'default') : configured;
-      const renderKey = `${theme}:${look}`;
+      const theme = configured === 'auto' ? (dark ? 'drawnext-dark' : 'drawnext') : configured === 'classic' ? (dark ? 'dark' : 'default') : configured;
+      const contrast = document.body.classList.contains('vscode-high-contrast');
+      const renderKey = `${theme}:${look}:${lines}:${contrast}`;
       if (block.dataset.renderedTheme === renderKey && block.dataset.rendered === '1') {
         continue;
       }
@@ -226,21 +225,10 @@
       block.setAttribute('data-rendered', '1');
       block.dataset.renderedTheme = renderKey;
 
-      if (renderKey !== initializedKey) {
-        mermaid.initialize({
-          startOnLoad: false,
-          theme,
-          look,
-          securityLevel: 'strict',
-          htmlLabels: false,
-          flowchart: { htmlLabels: false },
-        });
-        initializedKey = renderKey;
-      }
-
       const id = `drawnext-md-mermaid-${++counter}`;
       try {
-        const { svg } = await mermaid.render(id, source);
+        const background = dark ? getComputedStyle(document.body).getPropertyValue('--vscode-editor-background').trim() : '';
+        const svg = await renderer.render(id, source, { theme, look, lines, contrast, background });
         const node = parseCleanSvg(svg);
         if (node) {
           mountInteractiveStage(block, [node]);
@@ -253,7 +241,6 @@
         pre.textContent = `Mermaid: ${(err && /** @type {any} */ (err).message) || err}`;
         block.replaceChildren(pre);
       } finally {
-        document.getElementById(`d${id}`)?.remove();
         const leftover = document.getElementById(id);
         if (leftover && !block.contains(leftover)) {
           leftover.remove();

@@ -11,7 +11,8 @@
     "strict": false
   },
   "include": [
-    "media/**/*.js"
+    "media/**/*.js",
+    "src/webview/**/*.js"
   ],
   "exclude": [
     "media/vendor"

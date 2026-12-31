@@ -7,7 +7,8 @@ import { computeMinimalTextChange } from '../drawio/minimalEdit';
 import { type DrawioEditorProvider, readDrawioXmlFromUri } from '../drawio/drawioEditorProvider';
 import { renderMxfileToPreviewSvg } from '../drawio/mxfileToSvg';
 import { getLanguage, t } from '../l10n';
-import { mermaidLook, mermaidTheme, type PreviewManager } from '../preview/previewManager';
+import { mermaidStyle, type MermaidStyle } from '../preview/mermaidStyle';
+import type { PreviewManager } from '../preview/previewManager';
 import { renderD2ToSvgOffline } from '../renderers/d2Renderer';
 import { renderDotToSvgOffline } from '../renderers/dotRenderer';
 import { renderWaveDromToSvg } from '../renderers/wavedromRenderer';
@@ -18,7 +19,7 @@ import {
   openExtensionSettingsInVscode,
 } from '../settingsSnapshot';
 import { StateMachine, type MachineSnapshot, type TransitionRecord, type TransitionTable } from '../stateMachine';
-import { getNonce } from '../util';
+import { getNonce, isDarkTheme } from '../util';
 import { icon } from '../webviewIcons';
 import {
   fetchProviderModels,
@@ -578,8 +579,7 @@ export class AiDiagramStudioManager implements vscode.Disposable {
           }
         : null,
       codeContextLabel: codeCtx ? `${codeCtx.fileName}${codeCtx.isSelection ? ' (selection)' : ''}` : null,
-      mermaidTheme: mermaidTheme(),
-      mermaidLook: mermaidLook(),
+      mermaidStyle: mermaidStyle(),
       versions: this.versions.map((v) => ({ id: v.id, label: v.label, format: v.format })),
       activeVersionId: this.activeVersionId,
       strings: this.buildStudioStrings(),
@@ -590,24 +590,24 @@ export class AiDiagramStudioManager implements vscode.Disposable {
   private async renderPreviewPayload(
     code: string,
     format: AiDiagramFormat,
-  ): Promise<{ renderKind: 'mermaid' | 'svg'; payload: string; mermaidTheme?: string; mermaidLook?: 'classic' | 'handDrawn' }> {
+  ): Promise<{ renderKind: 'mermaid' | 'svg'; payload: string; mermaidStyle?: MermaidStyle }> {
     if (!code.trim()) {
       return { renderKind: 'svg', payload: '' };
     }
     if (format === 'mermaid') {
-      return { renderKind: 'mermaid', payload: code, mermaidTheme: mermaidTheme(), mermaidLook: mermaidLook() };
+      return { renderKind: 'mermaid', payload: code, mermaidStyle: mermaidStyle() };
     }
     if (format === 'drawio') {
       return { renderKind: 'svg', payload: renderMxfileToPreviewSvg(code, this.selectedPageIndex) };
     }
     if (format === 'dot') {
-      return { renderKind: 'svg', payload: renderDotToSvgOffline(code) };
+      return { renderKind: 'svg', payload: renderDotToSvgOffline(code, { dark: isDarkTheme() }) };
     }
     if (format === 'wavedrom') {
-      return { renderKind: 'svg', payload: renderWaveDromToSvg(code) };
+      return { renderKind: 'svg', payload: renderWaveDromToSvg(code, { dark: isDarkTheme() }) };
     }
     if (format === 'd2') {
-      return { renderKind: 'svg', payload: renderD2ToSvgOffline(code) };
+      return { renderKind: 'svg', payload: renderD2ToSvgOffline(code, { dark: isDarkTheme() }) };
     }
     const bytes = await this.previews.renderPlantUmlBytes(code, 'svg');
     return { renderKind: 'svg', payload: Buffer.from(bytes).toString('utf8') };
@@ -798,7 +798,7 @@ export class AiDiagramStudioManager implements vscode.Disposable {
           { role: 'user', text: args.prompt || `${args.mode} (${effectiveFormat})` },
           { role: 'assistant', text: `${extracted.explanation}\n${finalCode.slice(0, 600)}`.trim() },
         );
-        let preview: { renderKind: 'mermaid' | 'svg'; payload: string; mermaidTheme?: string; mermaidLook?: 'classic' | 'handDrawn' } = {
+        let preview: { renderKind: 'mermaid' | 'svg'; payload: string; mermaidStyle?: MermaidStyle } = {
           renderKind: 'svg',
           payload: '',
         };

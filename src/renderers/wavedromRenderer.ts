@@ -575,7 +575,50 @@ function renderBitFieldRegisterSvg(doc: WaveDromDoc): string {
   ].join('');
 }
 
-export function renderWaveDromToSvg(source: string): string {
+/** Dark counterpart of every colour the renderer uses; WaveDrom sources cannot set colours. */
+const DARK_COLOURS: Record<string, string> = {
+  '#ffffff': '#1e1e1e',
+  '#0f172a': '#f5f5f7',
+  '#1e293b': '#e5e5ea',
+  '#334155': '#d1d1d6',
+  '#475569': '#aeaeb2',
+  '#64748b': '#98989d',
+  '#94a3b8': '#636366',
+  '#cbd5e1': '#48484a',
+  '#e2e8f0': '#3a3a3c',
+  '#f8fafc': '#2c2c2e',
+  '#2563eb': '#5aa9ff',
+  '#1d4ed8': '#8cc2ff',
+  '#d97706': '#ffa245',
+  '#fef9c3': '#474021',
+  '#ffedd5': '#4d3820',
+  '#dcfce7': '#23432c',
+  '#dbeafe': '#1f3a57',
+  '#f3e8ff': '#3b2f55',
+  '#fce7f3': '#522b38',
+  '#ccfbf1': '#1d4249',
+  '#e0e7ff': '#30345a',
+  '#fecaca': '#55292b',
+  '#fde68a': '#474021',
+  '#bbf7d0': '#23432c',
+  '#bfdbfe': '#1f3a57',
+  '#e9d5ff': '#3b2f55',
+  '#fbcfe8': '#522b38',
+};
+
+export function renderWaveDromToSvg(source: string, opts?: { dark?: boolean }): string {
+  const svg = renderLight(source);
+  if (!opts?.dark) {
+    return svg;
+  }
+  return svg
+    .replace('<rect width="100%" height="100%" fill="#ffffff"/>', '')
+    .replace(/ (fill|stroke)="(#[0-9a-f]{6})"/g, (attr, name: string, colour: string) =>
+      DARK_COLOURS[colour] ? ` ${name}="${DARK_COLOURS[colour]}"` : attr,
+    );
+}
+
+function renderLight(source: string): string {
   const doc = parseWaveJson(source);
   if (Array.isArray(doc.reg) && doc.reg.length > 0) {
     return renderBitFieldRegisterSvg(doc);

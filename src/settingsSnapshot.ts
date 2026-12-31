@@ -29,6 +29,7 @@ export interface SettingsSnapshot {
     offlineMode: string;
     offlinePackInstalled: boolean;
     offlinePackFiles: number;
+    offlinePackVersion?: string;
     offlineServerOrigin?: string;
     hideGithubIcon: boolean;
     vscodeShortcuts: boolean;
@@ -38,6 +39,7 @@ export interface SettingsSnapshot {
   preview: {
     mermaidTheme: string;
     mermaidLook: string;
+    mermaidLines: string;
     pngScale: number;
     pngTransparent: boolean;
     followActiveEditor: boolean;
@@ -96,6 +98,7 @@ const ALLOWED_SETTINGS = new Set([
   'drawio.url',
   'mermaid.theme',
   'mermaid.look',
+  'mermaid.lines',
   'preview.pngScale',
   'preview.pngTransparent',
   'preview.followActiveEditor',
@@ -146,11 +149,12 @@ export function getSettingsSnapshot(): SettingsSnapshot {
     },
     drawio: {
       theme: cfg.get<string>('drawio.theme', 'auto'),
-      ui: cfg.get<string>('drawio.ui', 'kennedy'),
+      ui: cfg.get<string>('drawio.ui', 'fusion'),
       svgColorScheme: cfg.get<string>('drawio.svgColorScheme', 'auto'),
       offlineMode: cfg.get<string>('drawio.offlineMode', 'auto'),
       offlinePackInstalled: offline.installed,
       offlinePackFiles: offline.fileCount,
+      offlinePackVersion: offline.version,
       offlineServerOrigin: offline.serverOrigin,
       hideGithubIcon: cfg.get<boolean>('drawio.hideGithubIcon', true),
       vscodeShortcuts: cfg.get<boolean>('drawio.vscodeShortcuts', true),
@@ -160,6 +164,7 @@ export function getSettingsSnapshot(): SettingsSnapshot {
     preview: {
       mermaidTheme: cfg.get<string>('mermaid.theme', 'auto'),
       mermaidLook: cfg.get<string>('mermaid.look', 'classic'),
+      mermaidLines: cfg.get<string>('mermaid.lines', 'rounded'),
       pngScale: cfg.get<number>('preview.pngScale', 2),
       pngTransparent: cfg.get<boolean>('preview.pngTransparent', false),
       followActiveEditor: cfg.get<boolean>('preview.followActiveEditor', true),

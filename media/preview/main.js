@@ -30,6 +30,8 @@
   const { arrowNav, dropdown, commandPalette } = window.DrawNextUi;
   // @ts-ignore injected by media/preview/graph.js
   const graphLib = window.DrawNextGraph;
+  // @ts-ignore injected by media/shared/raster.js
+  const raster = window.DrawNextRaster;
   const stage = $('stage');
   const canvas = $('canvas');
   const errorBox = $('error');
@@ -41,7 +43,6 @@
   const zoomLabel = $('zoomLabel');
   const prevItem = $('prevItem');
   const nextItem = $('nextItem');
-  const bgToggle = $('bgToggle');
   const lockToggle = $('lockToggle');
   const findToggle = $('findToggle');
   const presentToggle = $('presentToggle');
@@ -69,6 +70,7 @@
   const traceHud = $('traceHud');
   const traceDirection = $('traceDirection');
   const traceDeep = $('traceDeep');
+  const toolbar = $('toolbar');
   /** Floating controls that sit on top of the stage and must not pan, zoom or select. */
   const HUD_SELECTOR = '.dg-float, #minimap';
   /** Classes the preview adds to the live SVG; never part of an export. */
@@ -88,7 +90,6 @@
     ? // @ts-ignore
       window.createDrawNextSettingsDrawer({
         postMessage: (m) => vscode.postMessage(m),
-        onVisibilityChange: (isOpen) => settingsToggle.setAttribute('aria-pressed', isOpen ? 'true' : 'false'),
       })
     : null;
 
@@ -117,6 +118,8 @@
     showMap: saved.showMap === true,
   };
   let natural = { width: 0, height: 0 };
+  /** Light version of a dark diagram, for exports. @type {SVGSVGElement | null} */
+  let exportSource = null;
   /** @type {SVGSVGElement | null} */
   let currentSvg = null;
   /** @type {Element[]} */
@@ -195,21 +198,18 @@
   }
 
   function syncLockUi() {
-    lockToggle.setAttribute('aria-pressed', locked ? 'true' : 'false');
-    setLabel(lockToggle, locked ? L.locked : L.pin);
+    lockToggle.setAttribute('aria-checked', String(locked));
   }
 
   function syncBgUi() {
     document.body.dataset.bg = view.bg;
-    const labels = { auto: L.bgAuto, light: L.bgLight, dark: L.bgDark, grid: L.bgGrid };
-    setLabel(bgToggle, labels[/** @type {keyof typeof labels} */ (view.bg)] || labels.auto);
-    $('bgDropdown')
+    $('bgOptions')
       .querySelectorAll('[data-bg-mode]')
       .forEach((el) => el.setAttribute('aria-checked', String(el.getAttribute('data-bg-mode') === view.bg)));
   }
 
   function syncMapUi() {
-    mapToggle.setAttribute('aria-pressed', view.showMap ? 'true' : 'false');
+    mapToggle.setAttribute('aria-checked', String(view.showMap));
     minimap.hidden = !view.showMap || !currentSvg;
     if (view.showMap && currentSvg) {
       rebuildMinimapSvg();
@@ -220,7 +220,7 @@
   let minimapUrl = '';
   function rebuildMinimapSvg() {
     URL.revokeObjectURL(minimapUrl);
-    const markup = natural.width && natural.height ? serializeSvg() : null;
+    const markup = natural.width && natural.height ? serializeSvg(currentSvg) : null;
     if (!markup) {
       minimapSvg.replaceChildren();
       return;
@@ -281,18 +281,85 @@
     persistTimer = setTimeout(persistNow, 200);
   }
 
+  /** What is on screen. `view` is where it is heading; both are equal unless the camera is moving. */
+  const camera = { x: view.x, y: view.y, zoom: view.zoom };
+  const CAMERA_MS = 250;
+  /** A camera move is running, as opposed to a pan waiting for the next frame. */
+  let gliding = false;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const canAnimate = () => !reducedMotion.matches && document.visibilityState === 'visible';
+
+  function drawCamera() {
+    canvas.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})`;
+  }
+
+  /** Stops a running camera move where it is, so a drag or scroll takes over without a jump. */
+  function holdCamera() {
+    if (gliding) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+      gliding = false;
+      Object.assign(view, camera);
+    }
+  }
+
+  /** Moves the picture from what is on screen to `view`. */
+  function glide() {
+    schedulePersist();
+    zoomLabel.textContent = `${Math.round(view.zoom * 100)}%`;
+    updateMinimapViewport();
+    if (!canAnimate()) {
+      renderTransform();
+      return;
+    }
+    cancelAnimationFrame(rafId);
+    gliding = true;
+    // Interpolate the diagram point at the centre of the stage and the zoom on a log scale, so
+    // panning and zooming at once follow one straight path.
+    const cx = stage.clientWidth / 2;
+    const cy = stage.clientHeight / 2;
+    const from = { x: (cx - camera.x) / camera.zoom, y: (cy - camera.y) / camera.zoom, zoom: camera.zoom };
+    const to = { x: (cx - view.x) / view.zoom, y: (cy - view.y) / view.zoom, zoom: view.zoom };
+    /** @type {number | undefined} */
+    let startedAt;
+    const step = (/** @type {number} */ now) => {
+      startedAt ??= now;
+      const t = Math.min(1, (now - startedAt) / CAMERA_MS);
+      if (t === 1) {
+        renderTransform();
+        return;
+      }
+      const eased = 1 - (1 - t) ** 3;
+      camera.zoom = from.zoom * (to.zoom / from.zoom) ** eased;
+      // The share of the way covered on screen, not in diagram units, keeps the path straight.
+      const moved = to.zoom === from.zoom ? eased : (1 / camera.zoom - 1 / from.zoom) / (1 / to.zoom - 1 / from.zoom);
+      camera.x = cx - (from.x + (to.x - from.x) * moved) * camera.zoom;
+      camera.y = cy - (from.y + (to.y - from.y) * moved) * camera.zoom;
+      drawCamera();
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+  }
+
   function renderTransform() {
     if (rafId) {
       cancelAnimationFrame(rafId);
       rafId = 0;
     }
-    canvas.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
+    gliding = false;
+    Object.assign(camera, { x: view.x, y: view.y, zoom: view.zoom });
+    drawCamera();
     zoomLabel.textContent = `${Math.round(view.zoom * 100)}%`;
     updateMinimapViewport();
   }
 
-  function applyView(immediate = true) {
-    if (immediate) {
+  /** @param {'now' | 'frame' | 'glide'} [how] at once, with the next frame, or as a camera move */
+  function applyView(how = 'now') {
+    if (how === 'glide') {
+      glide();
+      return;
+    }
+    if (how === 'now') {
       renderTransform();
     } else if (!rafId) {
       rafId = requestAnimationFrame(renderTransform);
@@ -300,22 +367,27 @@
     schedulePersist();
   }
 
-  /** @param {boolean} allowUpscale */
-  function fit(allowUpscale) {
+  const PAD = 24;
+  /** Part of the stage that the floating toolbar leaves free. */
+  function freeHeight() {
+    return stage.clientHeight - (presentationMode ? 0 : toolbar.offsetHeight + 12);
+  }
+
+  /** @param {boolean} allowUpscale @param {'now' | 'glide'} [how] */
+  function fit(allowUpscale, how) {
     if (!natural.width || !natural.height) {
       return;
     }
-    const pad = 24;
-    const sw = Math.max(stage.clientWidth - pad * 2, 10);
-    const sh = Math.max(stage.clientHeight - pad * 2, 10);
+    const sw = Math.max(stage.clientWidth - PAD * 2, 10);
+    const sh = Math.max(freeHeight() - PAD * 2, 10);
     let zoom = Math.min(sw / natural.width, sh / natural.height);
     if (!allowUpscale) {
       zoom = Math.min(zoom, 1);
     }
     view.zoom = clamp(zoom, MIN_ZOOM, MAX_ZOOM);
     view.x = (stage.clientWidth - natural.width * view.zoom) / 2;
-    view.y = Math.max(pad, (stage.clientHeight - natural.height * view.zoom) / 2);
-    applyView(true);
+    view.y = Math.max(PAD, (freeHeight() - natural.height * view.zoom) / 2);
+    applyView(how);
   }
 
   /** Fills the panel width and starts at the top: the readable zoom for tall diagrams. */
@@ -323,27 +395,26 @@
     if (!natural.width || !natural.height) {
       return;
     }
-    const pad = 24;
-    view.zoom = clamp((stage.clientWidth - pad * 2) / natural.width, MIN_ZOOM, MAX_ZOOM);
+    view.zoom = clamp((stage.clientWidth - PAD * 2) / natural.width, MIN_ZOOM, MAX_ZOOM);
     view.x = (stage.clientWidth - natural.width * view.zoom) / 2;
-    view.y = Math.max(pad, (stage.clientHeight - natural.height * view.zoom) / 2);
+    view.y = Math.max(PAD, (freeHeight() - natural.height * view.zoom) / 2);
     view.mode = 'manual';
-    applyView(true);
+    applyView('glide');
   }
 
   /**
    * @param {number} zoom
    * @param {number} [cx] zoom anchor, relative to the stage
    * @param {number} [cy]
-   * @param {boolean} [immediate]
+   * @param {'now' | 'frame' | 'glide'} [how]
    */
-  function zoomTo(zoom, cx = stage.clientWidth / 2, cy = stage.clientHeight / 2, immediate = true) {
+  function zoomTo(zoom, cx = stage.clientWidth / 2, cy = stage.clientHeight / 2, how = 'glide') {
     zoom = clamp(zoom, MIN_ZOOM, MAX_ZOOM);
     view.x = cx - ((cx - view.x) * zoom) / view.zoom;
     view.y = cy - ((cy - view.y) * zoom) / view.zoom;
     view.zoom = zoom;
     view.mode = 'manual';
-    applyView(immediate);
+    applyView(how);
   }
 
   function clamp(/** @type {number} */ v, /** @type {number} */ lo, /** @type {number} */ hi) {
@@ -353,16 +424,15 @@
   // ---- Rendering ---------------------------------------------------------------------
 
   /**
-   * Parses SVG markup, strips active content and shows it.
+   * Parses SVG markup and strips active content.
    * @param {string} markup
-   * @param {number} [startedAt] when rendering began, to report how long the refresh took
+   * @returns {SVGSVGElement | null}
    */
-  function showSvg(markup, startedAt) {
+  function parseSvg(markup) {
     const doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
-    const svg = doc.documentElement;
+    const svg = /** @type {SVGSVGElement} */ (/** @type {unknown} */ (doc.documentElement));
     if (!svg || svg.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) {
-      showError(MSG_INVALID_SVG);
-      return;
+      return null;
     }
     svg.querySelectorAll('script, iframe, object, embed, applet, meta, base').forEach((n) => n.remove());
     for (const styleEl of svg.querySelectorAll('style')) {
@@ -390,7 +460,22 @@
         }
       }
     }
-    const node = /** @type {SVGSVGElement} */ (/** @type {unknown} */ (document.importNode(svg, true)));
+    return svg;
+  }
+
+  /**
+   * Shows SVG markup.
+   * @param {string} markup
+   * @param {number} [startedAt] when rendering began, to report how long the refresh took
+   */
+  function showSvg(markup, startedAt) {
+    const svg = parseSvg(markup);
+    if (!svg) {
+      showError(MSG_INVALID_SVG);
+      return;
+    }
+    const node = document.importNode(svg, true);
+    const before = nodePositions();
     canvas.replaceChildren(node);
     currentSvg = node;
     diagramGraph = null;
@@ -415,10 +500,11 @@
     } else {
       updateWalkthroughHud();
     }
+    const moving = before !== null && moveNodesFrom(before);
     if (view.mode === 'auto_fit') {
-      fit(false);
+      fit(false, moving ? 'glide' : 'now');
     } else {
-      applyView(true);
+      applyView('now');
     }
     if (tracedKey) {
       // Live edits re-render the SVG: keep the selection while the node still exists.
@@ -431,6 +517,75 @@
       height: natural.height,
       renderMs: startedAt === undefined ? undefined : performance.now() - startedAt,
     });
+  }
+
+  /** Moving more than this many nodes would delay the first frame noticeably. */
+  const MAX_MOVING_NODES = 60;
+
+  /**
+   * Centre of every node in diagram units, as currently drawn. `null` when the next diagram should
+   * simply replace this one: nothing on screen, too many nodes, or animations are off.
+   * @returns {Map<string, { x: number, y: number }> | null}
+   */
+  function nodePositions() {
+    if (!currentSvg || uiPhase === 'error' || !canAnimate() || currentSvg.querySelectorAll('g').length > MAX_MOVING_NODES * 12) {
+      return null;
+    }
+    const nodes = [...(getGraph()?.nodes.values() ?? [])].filter((n) => !n.cluster);
+    if (nodes.length === 0 || nodes.length > MAX_MOVING_NODES) {
+      return null;
+    }
+    const origin = canvas.getBoundingClientRect();
+    return new Map(
+      nodes.map((n) => {
+        const box = n.el.getBoundingClientRect();
+        return [
+          n.key,
+          { x: (box.x + box.width / 2 - origin.x) / camera.zoom, y: (box.y + box.height / 2 - origin.y) / camera.zoom },
+        ];
+      }),
+    );
+  }
+
+  /**
+   * After an edit, lets the nodes travel from where they were to their new places. Lines cannot
+   * follow, so those that touch a moved node fade in, and so do new nodes.
+   * @param {Map<string, { x: number, y: number }>} before
+   * @returns {boolean} whether anything moves
+   */
+  function moveNodesFrom(before) {
+    const after = nodePositions();
+    if (!after) {
+      return false;
+    }
+    const kept = [...after.keys()].filter((key) => before.has(key));
+    if (kept.length * 2 < after.size) {
+      // Mostly different nodes: this is another diagram, not an edit.
+      return false;
+    }
+    const graph = getGraph();
+    const timing = { duration: CAMERA_MS, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' };
+    const moved = new Set();
+    for (const [key, to] of after) {
+      const from = before.get(key);
+      const el = graph.nodes.get(key).el;
+      if (!from) {
+        moved.add(key);
+        el.animate([{ opacity: 0 }, {}], timing);
+      } else if (Math.hypot(from.x - to.x, from.y - to.y) > 0.5) {
+        moved.add(key);
+        el.animate([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: 'translate(0, 0)' }], {
+          ...timing,
+          composite: 'add',
+        });
+      }
+    }
+    for (const edge of graph.edges) {
+      if (moved.has(edge.from) || moved.has(edge.to)) {
+        edge.els.forEach((/** @type {Element} */ el) => el.animate([{ opacity: 0 }, { opacity: 0, offset: 0.35 }, {}], timing));
+      }
+    }
+    return moved.size > 0;
   }
 
   /** @param {SVGSVGElement} svg */
@@ -505,12 +660,12 @@
     if (!elRect.width && !elRect.height) {
       return;
     }
-    const nx = (elRect.left + elRect.width / 2 - canvasRect.left) / view.zoom;
-    const ny = (elRect.top + elRect.height / 2 - canvasRect.top) / view.zoom;
+    const nx = (elRect.left + elRect.width / 2 - canvasRect.left) / camera.zoom;
+    const ny = (elRect.top + elRect.height / 2 - canvasRect.top) / camera.zoom;
     view.x = stage.clientWidth / 2 - nx * view.zoom;
-    view.y = stage.clientHeight / 2 - ny * view.zoom;
+    view.y = freeHeight() / 2 - ny * view.zoom;
     view.mode = 'manual';
-    applyView(true);
+    applyView('glide');
   }
 
   /**
@@ -693,9 +848,11 @@
   /** @param {boolean} next */
   function setPresentationMode(next) {
     clearTrace();
+    if (presentationMode !== next) {
+      vscode.postMessage({ type: 'presentation', on: next });
+    }
     presentationMode = next;
     document.body.classList.toggle('presentation-mode', presentationMode);
-    presentToggle.setAttribute('aria-pressed', presentationMode ? 'true' : 'false');
     presentHud.hidden = !presentationMode;
     if (!presentationMode) {
       laserActive = false;
@@ -704,7 +861,7 @@
       clearSpotlight();
     }
     if (view.mode === 'auto_fit') {
-      setTimeout(() => fit(false), 30);
+      setTimeout(() => fit(false, 'glide'), 30);
     }
   }
 
@@ -832,7 +989,6 @@
 
   // Explicit single-flight coalescing state machine for Mermaid renders:
   // `idle` -> `rendering` <-> `rendering_dirty` -> `idle`
-  let mermaidTheme = '';
   let renderCount = 0;
   /** @type {'idle' | 'rendering' | 'rendering_dirty'} */
   let mermaidPhase = 'idle';
@@ -842,7 +998,7 @@
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let snapshotTimer;
   /**
-   * @typedef {{ source: string, theme: string, look: string, live: boolean, rev: number }} MermaidJob
+   * @typedef {{ source: string, style: any, live: boolean, rev: number }} MermaidJob
    * @type {MermaidJob | null}
    */
   let nextMermaidJob = null;
@@ -872,43 +1028,29 @@
     }
   }
 
-  /** Loads Mermaid on first use and applies theme and look. @param {string} theme @param {string} look */
-  async function configuredMermaid(theme, look) {
-    /** @type {any} */
-    let mermaid;
+  /** @param {string} id @param {string} source @param {any} style */
+  async function mermaidSvg(id, source, style) {
     try {
-      mermaid = await mermaidLoader.load();
+      await mermaidLoader.load();
     } catch {
       throw new Error(MSG_MERMAID_LOAD);
     }
-    const renderKey = `${theme}:${look}`;
-    if (renderKey !== mermaidTheme) {
-      mermaid.initialize({
-        startOnLoad: false,
-        theme,
-        look,
-        securityLevel: 'strict',
-        htmlLabels: false,
-        flowchart: { htmlLabels: false },
-      });
-      mermaidTheme = renderKey;
-    }
-    return mermaid;
+    return mermaidLoader.render(id, source, style);
   }
 
   /** @param {MermaidJob} job */
-  async function renderMermaidNow({ source, theme, look, live, rev }) {
+  async function renderMermaidNow({ source, style, live, rev }) {
     clearTimeout(snapshotTimer);
     if (!source.trim()) {
       showEmpty();
       return;
     }
-    document.body.dataset.theme = theme;
+    setPageTheme(mermaidLoader.isDark(style.theme));
     const id = `drawnext-mermaid-${++renderCount}`;
     try {
-      const mermaid = await configuredMermaid(theme, look);
+      await mermaidLoader.load().catch(() => undefined);
       const startedAt = performance.now();
-      const { svg } = await mermaid.render(id, source);
+      const svg = await mermaidSvg(id, source, style);
       if (mermaidPhase === 'rendering_dirty' && performance.now() - startedAt > SHOW_SUPERSEDED_MS) {
         return;
       }
@@ -918,13 +1060,12 @@
       if (mermaidPhase !== 'rendering_dirty') {
         showError(errorMessage(err), errorLine(err), live);
       }
-    } finally {
-      document.getElementById(`d${id}`)?.remove();
-      const leftover = document.getElementById(id);
-      if (leftover && !canvas.contains(leftover)) {
-        leftover.remove();
-      }
     }
+  }
+
+  /** The page follows the diagram: dark diagrams sit on the editor's background, others on white. */
+  function setPageTheme(/** @type {boolean} */ dark) {
+    document.body.dataset.theme = dark ? 'dark' : 'light';
   }
 
   function errorMessage(/** @type {any} */ err) {
@@ -946,11 +1087,12 @@
 
   // ---- Export & Clipboard --------------------------------------------------------------
 
-  function serializeSvg() {
-    if (!currentSvg) {
+  /** @param {SVGSVGElement | null} [source] */
+  function serializeSvg(source = exportSource || currentSvg) {
+    if (!source) {
       return null;
     }
-    const clone = /** @type {SVGSVGElement} */ (currentSvg.cloneNode(true));
+    const clone = /** @type {SVGSVGElement} */ (source.cloneNode(true));
     clone.removeAttribute('style');
     for (const el of [clone, ...clone.querySelectorAll('[class*="drawnext-"]')]) {
       el.classList.remove(...RUNTIME_CLASSES);
@@ -970,7 +1112,7 @@
     if (!data) {
       return Promise.resolve(null);
     }
-    const scale = pngScale;
+    const scale = raster.safeScale(natural.width, natural.height, pngScale);
     const transparent = forceWhiteBg ? false : pngTransparent || view.bg === 'grid';
     const url = URL.createObjectURL(new Blob([data], { type: 'image/svg+xml' }));
     return new Promise((resolve, reject) => {
@@ -982,7 +1124,7 @@
           c.height = Math.ceil(natural.height * scale);
           const ctx = /** @type {CanvasRenderingContext2D} */ (c.getContext('2d'));
           if (!transparent) {
-            ctx.fillStyle = forceWhiteBg
+            ctx.fillStyle = exportSource || (forceWhiteBg && ds.theme !== 'dark')
               ? '#ffffff'
               : view.bg === 'dark'
                 ? '#1e1e1e'
@@ -1014,11 +1156,14 @@
     }
   }
 
+  /** Below the configured scale for diagrams too large to encode. @param {HTMLCanvasElement} c */
+  const usedScale = (c) => Math.min(pngScale, c.width / natural.width);
+
   async function exportPng(silent = false) {
     try {
       const c = await rasterizeToCanvas();
       if (c) {
-        vscode.postMessage({ type: silent ? 'autoExportData' : 'export', format: 'png', data: c.toDataURL('image/png') });
+        vscode.postMessage({ type: silent ? 'autoExportData' : 'export', format: 'png', data: raster.toPng(c, MSG_PNG_RASTER), scale: usedScale(c) });
       }
     } catch (err) {
       if (!silent) {
@@ -1034,7 +1179,8 @@
         vscode.postMessage({
           type: silent ? 'autoExportData' : 'export',
           format: 'pdf',
-          data: c.toDataURL('image/png'),
+          data: raster.toPng(c, MSG_PNG_RASTER),
+          scale: usedScale(c),
           width: natural.width,
           height: natural.height,
         });
@@ -1050,16 +1196,12 @@
    * Renders an offscreen Mermaid diagram without modifying the visible preview canvas.
    * @param {number} requestId
    * @param {string} source
-   * @param {string} theme
+   * @param {any} style
    * @param {'svg' | 'png'} format
-   * @param {string} [look]
    */
-  async function renderMermaidOffscreen(requestId, source, theme, format, look = 'classic') {
+  async function renderMermaidOffscreen(requestId, source, style, format) {
     try {
-      const mermaid = await configuredMermaid(theme, look);
-      const id = `drawnext-offscreen-${++renderCount}`;
-      const { svg } = await mermaid.render(id, source);
-      document.getElementById(`d${id}`)?.remove();
+      const svg = await mermaidSvg(`drawnext-offscreen-${++renderCount}`, source, style);
       const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
       const root = /** @type {SVGSVGElement} */ (/** @type {unknown} */ (doc.documentElement));
       const vb = root.viewBox && root.viewBox.baseVal;
@@ -1079,13 +1221,14 @@
       img.onload = () => {
         try {
           const c = document.createElement('canvas');
-          c.width = Math.ceil(w * pngScale);
-          c.height = Math.ceil(h * pngScale);
+          const scale = raster.safeScale(w, h, pngScale);
+          c.width = Math.ceil(w * scale);
+          c.height = Math.ceil(h * scale);
           const ctx = /** @type {CanvasRenderingContext2D} */ (c.getContext('2d'));
-          ctx.fillStyle = '#ffffff';
+          ctx.fillStyle = mermaidLoader.isDark(style.theme) ? '#1e1e1e' : '#ffffff';
           ctx.fillRect(0, 0, c.width, c.height);
           ctx.drawImage(img, 0, 0, c.width, c.height);
-          vscode.postMessage({ type: 'offscreenRendered', requestId, data: c.toDataURL('image/png'), width: w, height: h });
+          vscode.postMessage({ type: 'offscreenRendered', requestId, data: raster.toPng(c, MSG_PNG_RASTER), scale: c.width / w, width: w, height: h });
         } catch (e) {
           vscode.postMessage({ type: 'offscreenRendered', requestId, error: errorMessage(e) });
         } finally {
@@ -1122,7 +1265,7 @@
 
   function fitWindow() {
     view.mode = 'auto_fit';
-    fit(true);
+    fit(true, 'glide');
   }
 
   /** @param {string} mode */
@@ -1138,11 +1281,10 @@
     persistNow();
   }
 
-  arrowNav($('toolbar'), 'button:not([role^="menuitem"])');
+  arrowNav(toolbar, 'button');
 
   $('zoomIn').addEventListener('click', () => zoomTo(view.zoom * 1.25));
   $('zoomOut').addEventListener('click', () => zoomTo(view.zoom / 1.25));
-  $('fit').addEventListener('click', () => fitWindow());
   $('zoomFit').addEventListener('click', () => fitWindow());
   $('zoomFitWidth').addEventListener('click', () => fitWidth());
   dropdown(zoomLabel, $('zoomDropdown'));
@@ -1152,8 +1294,8 @@
       zoomTo(Number(item.getAttribute('data-zoom')) / 100);
     }
   });
-  dropdown(bgToggle, $('bgDropdown'));
-  $('bgDropdown').addEventListener('click', (e) => {
+  dropdown($('moreBtn'), $('moreDropdown'));
+  $('bgOptions').addEventListener('click', (e) => {
     const item = e.target instanceof Element ? e.target.closest('[data-bg-mode]') : null;
     if (item) {
       setBackground(item.getAttribute('data-bg-mode') || 'auto');
@@ -1213,7 +1355,7 @@
     view.x = stage.clientWidth / 2 - nx * view.zoom;
     view.y = stage.clientHeight / 2 - ny * view.zoom;
     view.mode = 'manual';
-    applyView(false);
+    applyView('frame');
   }
   minimap.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) {
@@ -1221,6 +1363,7 @@
     }
     e.stopPropagation();
     minimapDragging = true;
+    holdCamera();
     minimap.setPointerCapture(e.pointerId);
     panFromMinimapEvent(e);
   });
@@ -1289,7 +1432,7 @@
         button(L.groupView, 'zoomFitWidth', L.fitWidth, ['W']),
         button(L.groupView, 'zoomIn', L.zoomIn, ['+']),
         button(L.groupView, 'zoomOut', L.zoomOut, ['-']),
-        { group: L.groupView, label: L.resetZoom, keys: ['0'], iconFrom: iconOf($('findToggle')), run: () => zoomTo(1) },
+        { group: L.groupView, label: L.resetZoom, keys: ['0'], iconFrom: iconOf($('zoomFit')), run: () => zoomTo(1) },
         { ...button(L.groupView, 'mapToggle', L.mapTitle.replace(/\s*\(m\)$/i, ''), ['M']), checked: view.showMap },
         button(L.groupView, 'presentToggle', L.presentTitle.replace(/\s*\(p\)$/i, ''), ['P']),
       );
@@ -1298,7 +1441,7 @@
       items.push({
         group: L.groupView,
         label: `${L.bgTitle}: ${label}`,
-        iconFrom: iconOf(bgToggle),
+        iconFrom: iconOf($('bgOptions')),
         checked: view.bg === mode,
         run: () => setBackground(mode),
       });
@@ -1418,14 +1561,15 @@
       if (target && target.closest('.dg-float')) {
         return;
       }
+      holdCamera();
       const rect = stage.getBoundingClientRect();
       if (e.ctrlKey || e.metaKey) {
-        zoomTo(view.zoom * Math.exp(-e.deltaY * 0.01), e.clientX - rect.left, e.clientY - rect.top, false);
+        zoomTo(view.zoom * Math.exp(-e.deltaY * 0.01), e.clientX - rect.left, e.clientY - rect.top, 'frame');
       } else {
         view.x -= e.deltaX;
         view.y -= e.deltaY;
         view.mode = 'manual';
-        applyView(false);
+        applyView('frame');
       }
     },
     { passive: false },
@@ -1451,6 +1595,7 @@
     if ((e.ctrlKey || e.metaKey) && target && target.closest('text, foreignObject, a')) {
       return;
     }
+    holdCamera();
     pointerGesture = {
       phase: 'pressed',
       startX: e.clientX,
@@ -1488,7 +1633,7 @@
     view.x = e.clientX - pointerGesture.anchorX;
     view.y = e.clientY - pointerGesture.anchorY;
     view.mode = 'manual';
-    applyView(false);
+    applyView('frame');
   });
   stage.addEventListener('pointerleave', () => {
     laserDot.hidden = true;
@@ -1599,15 +1744,15 @@
       ['zoomIn', undefined, L.zoomIn],
       ['zoomFit', L.fitTitle, undefined],
       ['zoomFitWidth', L.fitWidth, undefined],
-      ['fit', L.fit, L.fitTitle],
-      ['bgToggle', undefined, L.bgTitle],
+      ['bgLabel', L.bgTitle, undefined],
       ['mapToggle', L.map, L.mapTitle],
-      ['findToggle', L.find, L.findTitle],
+      ['findToggle', undefined, L.findTitle],
       ['presentToggle', L.present, L.presentTitle],
       ['exitPresentBtn', L.exitPresent, undefined],
       ['laserToggleBtn', L.laser, undefined],
-      ['lockToggle', undefined, L.lockTitle],
-      ['exportMenuBtn', L.exportMenu, L.exportMenuTitle],
+      ['lockToggle', L.pin, L.lockTitle],
+      ['moreBtn', undefined, L.more],
+      ['exportMenuBtn', undefined, L.exportMenuTitle],
       ['exportSvg', L.exportSvg, L.exportSvgTitle],
       ['exportPng', L.exportPng, L.exportPngTitle],
       ['exportPdf', L.exportPdf, L.exportPdfTitle],
@@ -1617,10 +1762,10 @@
       ['prevItem', undefined, L.prevTitle],
       ['nextItem', undefined, L.nextTitle],
       ['spinner', L.rendering, undefined],
-      ['paletteBtn', undefined, L.paletteTitle],
-      ['aiStudioBtn', undefined, L.aiTitle],
+      ['paletteBtn', L.palette, L.paletteTitle],
+      ['aiStudioBtn', L.aiTitle, L.aiTitle],
       ['aiFixBtn', L.fixWithAi, undefined],
-      ['settingsToggle', undefined, L.settingsTitle],
+      ['settingsToggle', L.settingsTitle, undefined],
       ['findPrev', undefined, L.findPrev],
       ['findNext', undefined, L.findNext],
       ['findClose', undefined, L.findClose],
@@ -1637,7 +1782,7 @@
     findInput.setAttribute('aria-label', L.findPlaceholder);
     const options = { auto: L.bgOptAuto, light: L.bgOptLight, dark: L.bgOptDark, grid: L.bgOptGrid };
     for (const [mode, text] of Object.entries(options)) {
-      setLabel($('bgDropdown').querySelector(`[data-bg-mode="${mode}"]`), text);
+      setTitle($('bgOptions').querySelector(`[data-bg-mode="${mode}"]`), text);
     }
     const directions = { both: L.traceBoth, up: L.traceUp, down: L.traceDown };
     for (const [direction, text] of Object.entries(directions)) {
@@ -1660,13 +1805,13 @@
     }
     switch (msg.type) {
       case 'mermaid': {
+        exportSource = null;
         info.textContent = '';
         prevItem.hidden = true;
         nextItem.hidden = true;
-        const theme = String(msg.theme || 'default');
         if (typeof msg.svg === 'string' && !currentSvg && mermaidPhase === 'idle') {
           // The page was reloaded after being hidden: show the kept result, then get ready for edits.
-          document.body.dataset.theme = theme;
+          setPageTheme(mermaidLoader.isDark(msg.style.theme));
           renderCount = Math.max(renderCount, Number(/id="drawnext-mermaid-(\d+)"/.exec(msg.svg)?.[1]) || 0);
           showSvg(msg.svg);
           requestIdleCallback(() => mermaidLoader.load().catch(() => undefined));
@@ -1674,8 +1819,7 @@
         }
         void renderMermaid({
           source: String(msg.source ?? ''),
-          theme,
-          look: msg.look === 'handDrawn' ? 'handDrawn' : 'classic',
+          style: msg.style,
           live: msg.live === true,
           rev: Number(msg.rev),
         });
@@ -1695,6 +1839,8 @@
         info.textContent = msg.info || '';
         prevItem.hidden = !msg.canNav;
         nextItem.hidden = !msg.canNav;
+        setPageTheme(msg.dark === true);
+        exportSource = typeof msg.exportSvg === 'string' ? parseSvg(msg.exportSvg) : null;
         showSvg(String(msg.svg));
         break;
       case 'config':
@@ -1735,6 +1881,9 @@
         } else {
           settingsDrawer?.toggle();
         }
+        break;
+      case 'presentation':
+        setPresentationMode(msg.on === true);
         break;
       case 'highlightCode': {
         if (!currentSvg || !Array.isArray(msg.candidates)) {
@@ -1789,9 +1938,8 @@
         void renderMermaidOffscreen(
           Number(msg.requestId),
           String(msg.source ?? ''),
-          String(msg.theme || 'default'),
+          msg.style,
           msg.format === 'png' ? 'png' : 'svg',
-          msg.look === 'handDrawn' ? 'handDrawn' : 'classic',
         );
         break;
       case 'loading':

@@ -119,10 +119,22 @@ body {
 }
 
 /* ---------- Mode tabs (shadcn Tabs) ---------- */
+/* One centred column: on wide panels tabs, cards and composer line up instead of stretching. */
+#modeBar,
+#contextBar,
+#optimizePresetsBar,
+#welcomeView,
+.composerCard {
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+}
+
 #modeBar {
   display: flex;
   gap: 2px;
-  margin: 10px 12px 0;
+  max-width: 736px;
+  margin-top: 12px;
   padding: 3px;
   border-radius: var(--dg-radius-md);
   background: var(--dg-muted);
@@ -159,7 +171,7 @@ body {
 }
 
 .modeTab.active {
-  background: var(--dg-background);
+  background: var(--dg-raised);
   border-color: var(--dg-border);
   color: var(--dg-foreground);
   font-weight: 600;
@@ -180,7 +192,6 @@ body {
   gap: 8px 14px;
   padding: 10px 14px;
   font-size: 12px;
-  border-bottom: 1px solid var(--dg-border);
 }
 
 .ctxItem {
@@ -279,8 +290,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--dg-border);
+  padding: 0 14px 10px;
 }
 
 .presetPill {

@@ -126,7 +126,7 @@ export function extractWebappZipEntries(archiveBytes: Uint8Array, maxUncompresse
     rawEntries.push({ relativePath: cleanPath, data });
   }
 
-  // Locate Draw.io's index.html root (either at archive root as in draw.war, or nested inside webapp/).
+  // Locate Draw.io's index.html root (at the root of a draw.war, or inside src/main/webapp/ of a source archive).
   const indexCandidates = rawEntries
     .filter((e) => e.relativePath === 'index.html' || e.relativePath.endsWith('/index.html'))
     .sort((a, b) => {
@@ -154,7 +154,7 @@ export function extractWebappZipEntries(archiveBytes: Uint8Array, maxUncompresse
       relativePath: e.relativePath.slice(rootPrefix.length),
       data: e.data,
     }))
-    .filter((e) => e.relativePath.length > 0);
+    .filter((e) => e.relativePath.length > 0 && !/^(?:META|WEB)-INF\//.test(e.relativePath));
 }
 
 /**

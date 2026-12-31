@@ -467,14 +467,85 @@ export function parseDotGraph(source: string): ParsedDotGraph {
   return graph;
 }
 
+/** Colours for everything the source does not colour itself. */
+const LIGHT_PALETTE = {
+  page: '#ffffff',
+  muted: '#6e6e73',
+  title: '#1d1d1f',
+  clusterFill: '#f7f7f8',
+  clusterStroke: '#d2d2d7',
+  label: '#48484a',
+  edge: '#86868b',
+  nodeStroke: '#86868b',
+  nodeFill: '#ffffff',
+  nodeFilled: '#e8e8ed',
+  text: '#1d1d1f',
+};
+
+const DARK_PALETTE: typeof LIGHT_PALETTE = {
+  page: '#1e1e1e',
+  muted: '#98989d',
+  title: '#f5f5f7',
+  clusterFill: '#262628',
+  clusterStroke: '#48484a',
+  label: '#c7c7cc',
+  edge: '#8e8e93',
+  nodeStroke: '#8e8e93',
+  nodeFill: '#2c2c2e',
+  nodeFilled: '#3a3a3c',
+  text: '#f5f5f7',
+};
+
+/** Dark colour names that Graphviz passes through to the SVG. */
+const DARK_NAMES: Record<string, string> = {
+  black: '#000000',
+  blue: '#0000ff',
+  brown: '#a52a2a',
+  darkblue: '#00008b',
+  darkgreen: '#006400',
+  darkred: '#8b0000',
+  darkslateblue: '#483d8b',
+  darkslategray: '#2f4f4f',
+  darkslategrey: '#2f4f4f',
+  indigo: '#4b0082',
+  maroon: '#800000',
+  mediumblue: '#0000cd',
+  midnightblue: '#191970',
+  navy: '#000080',
+  purple: '#800080',
+};
+
+/** Lightens colours chosen for a white page until they stand out on a dark one. */
+export function readableOnDark(colour: string): string {
+  const hex = DARK_NAMES[colour.toLowerCase()] ?? colour;
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) {
+    return colour;
+  }
+  let rgb = m.slice(1).map((part) => parseInt(part, 16));
+  const luminance = () => {
+    const [r, g, b] = rgb.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  if (luminance() >= 0.16) {
+    return colour;
+  }
+  while (luminance() < 0.2) {
+    rgb = rgb.map((v) => v + (255 - v) * 0.1);
+  }
+  return `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+}
+
 /**
  * Renders a Graphviz DOT string into a clean standalone SVG completely offline in pure TypeScript.
  */
-export function renderDotToSvgOffline(source: string): string {
+export function renderDotToSvgOffline(source: string, opts?: { dark?: boolean }): string {
+  const pal = opts?.dark ? DARK_PALETTE : LIGHT_PALETTE;
+  const own = (colour: string | undefined) => (colour && opts?.dark ? readableOnDark(colour) : colour);
   const g = parseDotGraph(source);
   const nodeList = [...g.nodes.values()];
   if (nodeList.length === 0) {
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80" viewBox="0 0 320 80"><rect width="100%" height="100%" fill="#ffffff"/><text x="160" y="44" text-anchor="middle" fill="#64748b" font-family="sans-serif" font-size="13">Empty DOT graph (${escXml(g.id)})</text></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80" viewBox="0 0 320 80"><rect width="100%" height="100%" fill="${pal.page}"/><text x="160" y="44" text-anchor="middle" fill="${pal.muted}" font-family="sans-serif" font-size="13">Empty DOT graph (${escXml(g.id)})</text></svg>`;
   }
 
   const horizontal = g.rankdir === 'LR' || g.rankdir === 'RL';
@@ -677,7 +748,7 @@ export function renderDotToSvgOffline(source: string): string {
   const parts: string[] = [];
 
   if (g.label) {
-    parts.push(`<text x="${totalW / 2}" y="${padOuter - 4}" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">${escXml(g.label)}</text>`);
+    parts.push(`<text x="${totalW / 2}" y="${padOuter - 4}" text-anchor="middle" font-size="14" font-weight="600" fill="${pal.title}">${escXml(g.label)}</text>`);
   }
 
   // Render subgraph clusters behind edges & nodes
@@ -688,12 +759,12 @@ export function renderDotToSvgOffline(source: string): string {
     const minY = Math.min(...boxes.map((b) => b.y)) - 28;
     const maxX = Math.max(...boxes.map((b) => b.x + b.w)) + 16;
     const maxY = Math.max(...boxes.map((b) => b.y + b.h)) + 14;
-    const fill = cl.fillcolor || '#f8fafc';
-    const stroke = cl.color || '#94a3b8';
+    const fill = cl.fillcolor || pal.clusterFill;
+    const stroke = own(cl.color) || pal.clusterStroke;
     const dash = cl.style?.includes('dashed') ? ' stroke-dasharray="5,4"' : '';
     parts.push(
       `<g class="cluster"><rect x="${minX}" y="${minY}" width="${maxX - minX}" height="${maxY - minY}" rx="6" fill="${escXml(fill)}" stroke="${escXml(stroke)}" stroke-width="1.3"${dash}/>`,
-      `<text x="${minX + 10}" y="${minY + 17}" font-size="11.5" font-weight="600" fill="#334155">${escXml(cl.label)}</text></g>`,
+      `<text x="${minX + 10}" y="${minY + 17}" font-size="11.5" font-weight="600" fill="${cl.fillcolor ? LIGHT_PALETTE.label : pal.label}">${escXml(cl.label)}</text></g>`,
     );
   }
 
@@ -702,7 +773,7 @@ export function renderDotToSvgOffline(source: string): string {
     const src = coords.get(e.from);
     const dst = coords.get(e.to);
     if (!src || !dst) continue;
-    const stroke = e.color || '#475569';
+    const stroke = own(e.color) || pal.edge;
     const dash = e.style?.includes('dashed')
       ? ' stroke-dasharray="6,4"'
       : e.style?.includes('dotted')
@@ -749,8 +820,8 @@ export function renderDotToSvgOffline(source: string): string {
       const my = (y1 + y2) / 2;
       const bw = e.label.length * 6.8 + 10;
       parts.push(
-        `<rect x="${mx - bw / 2}" y="${my - 9}" width="${bw}" height="16" rx="3" fill="#ffffff" opacity="0.92"/>`,
-        `<text x="${mx}" y="${my + 3}" text-anchor="middle" font-size="11" fill="#334155">${escXml(e.label)}</text>`,
+        `<rect x="${mx - bw / 2}" y="${my - 9}" width="${bw}" height="16" rx="3" fill="${pal.page}" opacity="0.92"/>`,
+        `<text x="${mx}" y="${my + 3}" text-anchor="middle" font-size="11" fill="${pal.label}">${escXml(e.label)}</text>`,
       );
     }
     parts.push(`</g>`);
@@ -760,10 +831,10 @@ export function renderDotToSvgOffline(source: string): string {
   for (const nd of nodeList) {
     const box = coords.get(nd.id)!;
     const dm = dims.get(nd.id)!;
-    const stroke = nd.color || '#1e293b';
+    const stroke = own(nd.color) || pal.nodeStroke;
     const isFilled = Boolean(nd.fillcolor) || Boolean(nd.style?.includes('filled'));
-    const fill = nd.fillcolor || (isFilled ? '#e2e8f0' : '#ffffff');
-    const textFill = nd.fontcolor || '#0f172a';
+    const fill = nd.fillcolor || (isFilled ? pal.nodeFilled : pal.nodeFill);
+    const textFill = nd.fillcolor ? nd.fontcolor || LIGHT_PALETTE.text : own(nd.fontcolor) || pal.text;
     const dash = nd.style?.includes('dashed') ? ' stroke-dasharray="5,3"' : '';
     const cx = box.x + box.w / 2;
     const cy = box.y + box.h / 2;
@@ -837,8 +908,9 @@ export function renderDotToSvgOffline(source: string): string {
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">`,
-    `<defs><marker id="dot-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#475569"/></marker></defs>`,
-    `<rect width="100%" height="100%" fill="#ffffff"/>`,
+    `<defs><marker id="dot-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="${pal.edge}"/></marker></defs>`,
+    // In a dark preview the page itself is the background.
+    ...(opts?.dark ? [] : [`<rect width="100%" height="100%" fill="${pal.page}"/>`]),
     ...parts,
     `</svg>`,
   ].join('');
@@ -850,32 +922,71 @@ const cliSvgCache = new Map<string, string>();
  * Renders Graphviz DOT using local `dot -Tsvg` when available and trusted,
  * falling back seamlessly to the built-in pure-TS layout renderer.
  */
-export async function renderDotSvg(source: string, dotExecutable = '', allowCli = false): Promise<string> {
+export async function renderDotSvg(
+  source: string,
+  dotExecutable = '',
+  allowCli = false,
+  opts: { dark?: boolean } = {},
+): Promise<{ svg: string; dark: boolean }> {
   // Validate syntax up-front so parse errors report accurate line numbers
   parseDotGraph(source);
 
   if (allowCli) {
     const bin = dotExecutable.trim() || 'dot';
-    const cacheKey = `${bin}\0${source}`;
+    // A page colour chosen in the source also decides which text and line colours are readable.
+    const dark = opts.dark === true && !/\bbgcolor\b/i.test(source);
+    const cacheKey = `${bin}\0${dark}\0${source}`;
     const cached = cliSvgCache.get(cacheKey);
     if (cached) {
-      return cached;
+      return { svg: cached, dark };
     }
-    const cliResult = await tryRunDotCli(bin, source);
-    if (cliResult) {
+    const raw = await tryRunDotCli(bin, source, dark ? [...FONT_CLI_ARGS, ...DARK_CLI_ARGS] : FONT_CLI_ARGS);
+    if (raw && dark && FILLED_CLUSTER.test(raw)) {
+      return renderDotSvg(source, dotExecutable, allowCli);
+    }
+    if (raw) {
+      const cliResult = dark ? darkenGraphvizSvg(raw) : raw;
       cliSvgCache.set(cacheKey, cliResult);
       if (cliSvgCache.size > 48) {
         const first = cliSvgCache.keys().next().value;
         if (first !== undefined) cliSvgCache.delete(first);
       }
-      return cliResult;
+      return { svg: cliResult, dark };
     }
   }
 
-  return renderDotToSvgOffline(source);
+  return { svg: renderDotToSvgOffline(source, opts), dark: opts.dark === true };
 }
 
-function tryRunDotCli(bin: string, source: string): Promise<string | undefined> {
+/** Nodes inside a filled group sit on a light surface, so such a diagram stays light as a whole. */
+const FILLED_CLUSTER = /class="cluster[^"]*">\s*<title>[^<]*<\/title>\s*(?:<g[^>]*><a[^>]*>\s*)?<(?:polygon|path) fill="(?!none|transparent)/;
+
+/** Adapts colours chosen in the source: lines and text get lighter, text on filled nodes stays dark. */
+export function darkenGraphvizSvg(svg: string): string {
+  const lighten = (markup: string, attributes: RegExp) =>
+    markup.replace(attributes, (_, name: string, colour: string) => ` ${name}="${readableOnDark(colour)}"`);
+  return svg.replace(/<g id="[^"]*" class="node[^"]*">[\s\S]*?<\/g>|<[a-z][^>]*>/g, (part) => {
+    const filledNode = /^<g id="[^"]*" class="node/.test(part) && /<(?!text)[a-z]+ fill="(?!none|transparent)/.test(part) && part.includes('<text');
+    return filledNode
+      ? lighten(part, / (stroke)="([^"]+)"/g).replaceAll(` fill="${DARK_PALETTE.text}"`, ` fill="${LIGHT_PALETTE.text}"`)
+      : lighten(part, / (stroke|fill)="([^"]+)"/g);
+  });
+}
+
+/** Graphviz falls back to Times; the source can still choose another font. */
+const FONT_CLI_ARGS = ['-Gfontname=Helvetica', '-Nfontname=Helvetica', '-Efontname=Helvetica'];
+
+const DARK_CLI_ARGS = [
+  '-Gbgcolor=transparent',
+  `-Gfontcolor=${DARK_PALETTE.title}`,
+  `-Gcolor=${DARK_PALETTE.clusterStroke}`,
+  `-Ncolor=${DARK_PALETTE.nodeStroke}`,
+  `-Nfontcolor=${DARK_PALETTE.text}`,
+  `-Ecolor=${DARK_PALETTE.edge}`,
+  `-Efontcolor=${DARK_PALETTE.label}`,
+];
+
+function tryRunDotCli(bin: string, source: string, args: string[]): Promise<string | undefined> {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (val: string | undefined) => {
@@ -887,7 +998,7 @@ function tryRunDotCli(bin: string, source: string): Promise<string | undefined> 
     };
     let proc;
     try {
-      proc = spawn(bin, ['-Tsvg'], { stdio: ['pipe', 'pipe', 'ignore'] });
+      proc = spawn(bin, ['-Tsvg', ...args], { stdio: ['pipe', 'pipe', 'ignore'] });
     } catch {
       finish(undefined);
       return;

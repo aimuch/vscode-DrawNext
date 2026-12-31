@@ -8,6 +8,8 @@
 :root {
   --dg-background: var(--vscode-editor-background);
   --dg-foreground: var(--vscode-foreground);
+  /* Selected segment or tab: lighter than its track in both schemes. */
+  --dg-raised: var(--vscode-editor-background);
   --dg-surface: var(--vscode-sideBar-background, var(--vscode-editor-background));
   --dg-popover: var(--vscode-editorWidget-background, var(--vscode-editor-background));
   --dg-popover-foreground: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
@@ -65,6 +67,7 @@ body.vscode-dark,
 body.vscode-high-contrast {
   --dg-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.3);
   --dg-shadow-sm: 0 1px 3px rgb(0 0 0 / 0.4);
+  --dg-raised: color-mix(in srgb, var(--vscode-foreground) 17%, var(--vscode-editor-background));
   --dg-ai: #a78bfa;
 }
 
@@ -306,7 +309,7 @@ body.vscode-high-contrast .dg-btn[aria-pressed='true'] .dg-icon {
 .dg-segmented > button.active,
 .dg-segmented > button[aria-selected='true'],
 .dg-segmented > button[aria-checked='true'] {
-  background: var(--dg-background);
+  background: var(--dg-raised);
   border-color: var(--dg-border);
   color: var(--dg-foreground);
   box-shadow: var(--dg-shadow-sm);

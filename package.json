@@ -1196,13 +1196,14 @@
         "drawNext.drawio.ui": {
           "type": "string",
           "enum": [
+            "fusion",
             "kennedy",
             "min",
             "atlas",
             "sketch",
             "simple"
           ],
-          "default": "kennedy",
+          "default": "fusion",
           "markdownDescription": "%config.drawio.ui%"
         },
         "drawNext.drawio.theme": {
@@ -1262,6 +1263,7 @@
           "type": "string",
           "enum": [
             "auto",
+            "classic",
             "default",
             "dark",
             "forest",
@@ -1283,6 +1285,23 @@
           ],
           "default": "classic",
           "markdownDescription": "%config.mermaid.look%"
+        },
+        "drawNext.mermaid.lines": {
+          "type": "string",
+          "enum": [
+            "rounded",
+            "orthogonal",
+            "curved",
+            "oblique"
+          ],
+          "enumDescriptions": [
+            "%config.mermaid.lines.rounded%",
+            "%config.mermaid.lines.orthogonal%",
+            "%config.mermaid.lines.curved%",
+            "%config.mermaid.lines.oblique%"
+          ],
+          "default": "rounded",
+          "markdownDescription": "%config.mermaid.lines%"
         },
         "drawNext.markdown.mermaid": {
           "type": "boolean",

@@ -75,39 +75,6 @@
   line-height: 28px;
 }
 
-#settingsLangQuick {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--dg-border, rgba(128, 128, 128, 0.35));
-  border-radius: var(--dg-radius-sm, 6px);
-  background-color: var(--dg-muted, var(--vscode-editor-background));
-}
-
-#settingsLangQuick button {
-  min-width: 34px;
-  height: 24px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--vscode-descriptionForeground);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-#settingsLangQuick button:hover {
-  color: var(--vscode-foreground);
-}
-
-#settingsLangQuick button.selected {
-  background-color: var(--dg-background, var(--vscode-editor-background));
-  color: var(--vscode-foreground);
-  box-shadow: var(--dg-shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.15));
-}
-
 #settingsClose {
   position: relative;
   flex: 0 0 auto;
@@ -183,23 +150,27 @@
 }
 
 #settingsNav {
+  position: relative;
   display: flex;
   gap: 2px;
-  margin: 0 -8px;
+  padding: 3px;
   overflow-x: auto;
   scrollbar-width: none;
+  border-radius: var(--dg-radius-md, 8px);
+  background-color: var(--dg-muted, rgba(128, 128, 128, 0.1));
 }
 
 #settingsNav button {
-  flex: none;
+  flex: 1 0 auto;
   height: 26px;
-  padding: 0 8px;
+  padding: 0 10px;
   border: 0;
-  border-radius: var(--dg-radius-sm, 6px);
+  border-radius: 6px;
   background: transparent;
   color: var(--vscode-descriptionForeground);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   transition: background-color var(--dg-fast, 0.12s) ease, color var(--dg-fast, 0.12s) ease;
 }
@@ -208,10 +179,10 @@
   color: var(--vscode-foreground);
 }
 
-#settingsNav button[aria-current='true'] {
-  background-color: var(--dg-muted-strong, rgba(128, 128, 128, 0.2));
+#settingsNav button[aria-selected='true'] {
+  background-color: var(--dg-raised, var(--vscode-editor-background));
   color: var(--vscode-foreground);
-  font-weight: 600;
+  box-shadow: var(--dg-shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.15));
 }
 
 #settingsEmpty {
@@ -276,62 +247,62 @@
   gap: 10px;
 }
 
-.settingsSection {
-  scroll-margin-top: 18px;
-}
-
 .settingsSection h3 {
-  display: flex;
-  align-items: center;
-  gap: 10px;
   margin: 0;
-  color: var(--vscode-descriptionForeground);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.settingsSection h3::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--dg-border, rgba(128, 128, 128, 0.25));
+/* Rows of one group share a bordered list, like the switches below them. */
+.settingsList {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--dg-border, rgba(128, 128, 128, 0.35));
+  border-radius: var(--dg-radius-lg, 10px);
+  background-color: var(--vscode-editor-background);
 }
 
 .settingsRow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding-top: 2px;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+.settingsList .settingsRow {
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 6px 6px 6px 14px;
+}
+
+.settingsList .settingsRow:not([hidden]) ~ .settingsRow {
+  border-top: 1px solid var(--dg-border, rgba(128, 128, 128, 0.25));
 }
 
 .settingsRow .settingsLabel {
-  width: 112px;
-  font-weight: 600;
   flex-shrink: 0;
+  font-size: 12.5px;
 }
 
 .settingsSegmented {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--dg-border, rgba(128, 128, 128, 0.35));
+  padding: 2px;
   border-radius: var(--dg-radius-md, 8px);
   background-color: var(--dg-muted, var(--vscode-editor-background));
 }
 
 .settingsSegment {
   height: 26px;
-  padding: 0 11px;
+  padding: 0 10px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background-color: transparent;
   color: var(--vscode-descriptionForeground);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   cursor: pointer;
   transition: background-color var(--dg-fast, 0.12s) ease, color var(--dg-fast, 0.12s) ease, box-shadow var(--dg-fast, 0.12s) ease;
 }
@@ -341,7 +312,7 @@
 }
 
 .settingsSegment.selected {
-  background-color: var(--dg-background, var(--vscode-editor-background));
+  background-color: var(--dg-raised, var(--vscode-editor-background));
   color: var(--vscode-foreground);
   font-weight: 600;
   box-shadow: var(--dg-shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.15)), 0 0 0 1px var(--dg-border, transparent);
@@ -482,6 +453,12 @@ body.vscode-high-contrast .settingsSwitch:checked::after {
   align-items: center;
   gap: 8px 12px;
   font-size: 12.5px;
+}
+
+@media (max-width: 420px) {
+  .settingsGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Keeps label and field in the shared grid columns while acting as one filterable row. */

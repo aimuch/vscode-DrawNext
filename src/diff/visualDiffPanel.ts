@@ -7,12 +7,13 @@ import { extractDiagramFromSvg, isSvgDiagramPath } from '../drawio/drawioSvg';
 import { measureMxfileBounds, renderMxfileToPreviewSvg, unionMxfileBounds } from '../drawio/mxfileToSvg';
 import { t } from '../l10n';
 import { splitDiagrams } from '../plantuml/encoder';
-import { mermaidLook, mermaidTheme, type PreviewManager } from '../preview/previewManager';
+import { mermaidStyle } from '../preview/mermaidStyle';
+import type { PreviewManager } from '../preview/previewManager';
 import { renderD2ToSvgOffline } from '../renderers/d2Renderer';
 import { renderDotToSvgOffline } from '../renderers/dotRenderer';
 import { renderWaveDromToSvg } from '../renderers/wavedromRenderer';
 import { StateMachine, type MachineSnapshot, type TransitionRecord, type TransitionTable } from '../stateMachine';
-import { getNonce } from '../util';
+import { getNonce, isDarkTheme } from '../util';
 import { icon } from '../webviewIcons';
 
 const execFileAsync = promisify(execFile);
@@ -199,8 +200,7 @@ export class VisualDiffManager implements vscode.Disposable {
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (
           e.affectsConfiguration('drawNext.language') ||
-          e.affectsConfiguration('drawNext.mermaid.theme') ||
-          e.affectsConfiguration('drawNext.mermaid.look')
+          e.affectsConfiguration('drawNext.mermaid')
         ) {
           for (const s of this.sessions) {
             void this.refreshSession(s);
@@ -542,8 +542,7 @@ export class VisualDiffManager implements vscode.Disposable {
       pageIndex: session.pageIndex,
       reviewFiles: session.reviewQueue ? session.reviewQueue.map((u) => vscode.workspace.asRelativePath(u, false)) : [],
       reviewIndex: session.reviewIndex,
-      mermaidTheme: mermaidTheme(),
-      mermaidLook: mermaidLook(),
+      mermaidStyle: mermaidStyle(),
       labels: this.buildUiLabels(),
       emptyText: t('Empty / Not Present'),
     };
@@ -597,7 +596,7 @@ export class VisualDiffManager implements vscode.Disposable {
     }
     if (/\.(?:dot|gv)$/i.test(lower)) {
       try {
-        return { label, empty: false, renderKind: 'svg', payload: renderDotToSvgOffline(text) };
+        return { label, empty: false, renderKind: 'svg', payload: renderDotToSvgOffline(text, { dark: isDarkTheme() }) };
       } catch (err) {
         const errSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="80"><rect width="100%" height="100%" fill="#fff5f5"/><text x="16" y="44" fill="#c53030" font-family="sans-serif" font-size="13">${escapeXml((err as Error).message)}</text></svg>`;
         return { label, empty: false, renderKind: 'svg', payload: errSvg };
@@ -605,7 +604,7 @@ export class VisualDiffManager implements vscode.Disposable {
     }
     if (/\.(?:wavedrom|wave\.json)$/i.test(lower)) {
       try {
-        return { label, empty: false, renderKind: 'svg', payload: renderWaveDromToSvg(text) };
+        return { label, empty: false, renderKind: 'svg', payload: renderWaveDromToSvg(text, { dark: isDarkTheme() }) };
       } catch (err) {
         const errSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="80"><rect width="100%" height="100%" fill="#fff5f5"/><text x="16" y="44" fill="#c53030" font-family="sans-serif" font-size="13">${escapeXml((err as Error).message)}</text></svg>`;
         return { label, empty: false, renderKind: 'svg', payload: errSvg };
@@ -613,7 +612,7 @@ export class VisualDiffManager implements vscode.Disposable {
     }
     if (/\.d2$/i.test(lower)) {
       try {
-        return { label, empty: false, renderKind: 'svg', payload: renderD2ToSvgOffline(text) };
+        return { label, empty: false, renderKind: 'svg', payload: renderD2ToSvgOffline(text, { dark: isDarkTheme() }) };
       } catch (err) {
         const errSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="80"><rect width="100%" height="100%" fill="#fff5f5"/><text x="16" y="44" fill="#c53030" font-family="sans-serif" font-size="13">${escapeXml((err as Error).message)}</text></svg>`;
         return { label, empty: false, renderKind: 'svg', payload: errSvg };

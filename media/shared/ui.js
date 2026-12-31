@@ -78,7 +78,11 @@
         trigger.setAttribute('aria-expanded', 'true');
         const r = trigger.getBoundingClientRect();
         menu.style.left = `${Math.max(6, Math.min(r.left, window.innerWidth - menu.offsetWidth - 6))}px`;
-        menu.style.top = `${r.bottom + 6}px`;
+        const below = window.innerHeight - r.bottom - 12;
+        const up = menu.offsetHeight > below && r.top > below;
+        menu.style.maxHeight = `${Math.max(120, (up ? r.top : below) - 6)}px`;
+        menu.style.top = up ? `${Math.max(6, r.top - menu.offsetHeight - 8)}px` : `${r.bottom + 6}px`;
+        menu.style.transformOrigin = up ? 'bottom left' : 'top left';
         openMenus.add(api);
         if (focusItem) {
           const list = items();
@@ -117,8 +121,8 @@
       const list = items();
       const idx = list.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
       let next = -1;
-      if (e.key === 'ArrowDown') next = (idx + 1) % list.length;
-      else if (e.key === 'ArrowUp') next = (idx - 1 + list.length) % list.length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (idx + 1) % list.length;
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = (idx - 1 + list.length) % list.length;
       else if (e.key === 'Home') next = 0;
       else if (e.key === 'End') next = list.length - 1;
       else if (e.key === 'Tab') {

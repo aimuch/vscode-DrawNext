@@ -84,6 +84,17 @@
   padding: 4px;
 }
 
+/* Diagrams with a dark version need no white card. */
+.drawnext-plantuml img.drawnext-on-dark {
+  padding: 0;
+  background: none;
+}
+
+body:is(.vscode-light, .vscode-high-contrast-light) .drawnext-on-dark,
+body:is(.vscode-dark, .vscode-high-contrast):not(.vscode-high-contrast-light) .drawnext-on-light {
+  display: none;
+}
+
 .drawnext-plantuml-loading {
   color: var(--vscode-descriptionForeground);
   font-style: italic;

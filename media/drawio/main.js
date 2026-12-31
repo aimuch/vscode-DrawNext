@@ -16,7 +16,7 @@
   // @ts-ignore injected by media/shared/settingsDrawer.js
   const settingsDrawer = window.createDrawNextSettingsDrawer
     ? // @ts-ignore
-      window.createDrawNextSettingsDrawer({ postMessage: (m) => vscode.postMessage(m) })
+      window.createDrawNextSettingsDrawer({ page: 'drawio', postMessage: (m) => vscode.postMessage(m) })
     : null;
 
   /**

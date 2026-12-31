@@ -6,9 +6,12 @@ import * as vscode from 'vscode';
 import { t } from '../l10n';
 import { StateMachine, type MachineSnapshot, type TransitionRecord, type TransitionTable } from '../stateMachine';
 import { config } from '../util';
+import { isNewerVersion, resolveLatestPack } from './packRelease';
 import { extractWebappZipEntries } from './zipReader';
 
-const DEFAULT_RELEASE_WAR_URL = 'https://github.com/jgraph/drawio/releases/latest/download/draw.war';
+const UPDATE_CHECK_KEY = 'offlinePack.lastUpdateCheck';
+const UPDATE_OFFERED_KEY = 'offlinePack.offeredVersion';
+const UPDATE_CHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const MIME_BY_EXT: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -93,6 +96,8 @@ const OFFLINE_PACK_SETTLED: readonly OfflinePackPhase[] = [
 export interface OfflinePackStatus {
   installed: boolean;
   fileCount: number;
+  /** draw.io release of a downloaded pack; unknown for imported archives. */
+  version?: string;
   serverOrigin?: string;
   phase?: OfflinePackPhase;
 }
@@ -106,6 +111,7 @@ export class OfflinePackManager implements vscode.Disposable {
   private readonly lifecycle: StateMachine<OfflinePackPhase, OfflinePackEvent>;
   private cachedInstalled = false;
   private cachedFileCount = 0;
+  private cachedVersion: string | undefined;
   private server: http.Server | undefined;
   private serverPort: number | undefined;
   private startingServer: Promise<string | undefined> | undefined;
@@ -113,7 +119,7 @@ export class OfflinePackManager implements vscode.Disposable {
   readonly onDidChange = this.onDidChangeEmitter.event;
 
   constructor(
-    context: vscode.ExtensionContext,
+    private readonly context: vscode.ExtensionContext,
     onTransition?: (record: TransitionRecord<string, string>, machineId: string) => void,
   ) {
     this.packDir = path.join(context.globalStorageUri.fsPath, 'drawio-webapp');
@@ -131,14 +137,16 @@ export class OfflinePackManager implements vscode.Disposable {
     try {
       const hasIndex = fs.existsSync(path.join(this.packDir, 'index.html'));
       this.cachedInstalled = hasIndex;
+      this.cachedVersion = undefined;
       if (!hasIndex) {
         this.cachedFileCount = 0;
         return;
       }
       try {
         const metaRaw = fs.readFileSync(path.join(this.packDir, '.drawnext-pack.json'), 'utf8');
-        const meta = JSON.parse(metaRaw) as { fileCount?: number };
+        const meta = JSON.parse(metaRaw) as { fileCount?: number; version?: string };
         this.cachedFileCount = typeof meta.fileCount === 'number' ? meta.fileCount : 1;
+        this.cachedVersion = typeof meta.version === 'string' ? meta.version : undefined;
       } catch {
         this.cachedFileCount = 1;
       }
@@ -168,6 +176,7 @@ export class OfflinePackManager implements vscode.Disposable {
     return {
       installed: this.cachedInstalled,
       fileCount: this.cachedFileCount,
+      version: this.cachedVersion,
       serverOrigin: this.serverPort ? `http://127.0.0.1:${this.serverPort}` : undefined,
       phase: this.lifecycle.state,
     };
@@ -187,12 +196,46 @@ export class OfflinePackManager implements vscode.Disposable {
       return configuredUrl;
     }
     if ((offlineMode === 'offline' || (offlineMode === 'auto' && isDefaultUrl)) && this.cachedInstalled) {
+      if (offlineMode === 'auto') {
+        void this.offerUpdate();
+      }
       if (this.server && this.serverPort) {
         return `http://127.0.0.1:${this.serverPort}/index.html`;
       }
       return this.ensureServerStarted().then((localUrl) => localUrl || configuredUrl);
     }
     return configuredUrl;
+  }
+
+  /**
+   * Tells the user once about each newer draw.io release. Asks GitHub at most once a week, only
+   * while a downloaded pack is in use, and never in the strictly offline mode.
+   */
+  private async offerUpdate(): Promise<void> {
+    const installed = this.cachedVersion;
+    const state = this.context.globalState;
+    const lastCheck = state.get<number>(UPDATE_CHECK_KEY, 0);
+    if (!installed || !vscode.workspace.isTrusted || Date.now() - lastCheck < UPDATE_CHECK_INTERVAL_MS) {
+      return;
+    }
+    await state.update(UPDATE_CHECK_KEY, Date.now());
+    try {
+      const { version } = await resolveLatestPack(AbortSignal.timeout(10_000));
+      if (!isNewerVersion(version, installed) || state.get<string>(UPDATE_OFFERED_KEY) === version) {
+        return;
+      }
+      await state.update(UPDATE_OFFERED_KEY, version);
+      const update = t('Update');
+      const choice = await vscode.window.showInformationMessage(
+        t('Draw.io {0} is available. The installed offline pack is {1}.', version, installed),
+        update,
+      );
+      if (choice === update) {
+        await this.downloadOfficialPack();
+      }
+    } catch {
+      // No connection: the installed pack keeps working.
+    }
   }
 
   async resolveBaseUrl(): Promise<string> {
@@ -288,7 +331,7 @@ export class OfflinePackManager implements vscode.Disposable {
     return this.startingServer;
   }
 
-  async importFromArchiveBytes(archiveBytes: Uint8Array): Promise<number> {
+  async importFromArchiveBytes(archiveBytes: Uint8Array, version?: string): Promise<number> {
     const hadPreviousInstall = this.cachedInstalled;
     this.stopServer();
     this.lifecycle.send('BEGIN_INSTALL');
@@ -309,7 +352,7 @@ export class OfflinePackManager implements vscode.Disposable {
       }
       await fsp.writeFile(
         path.join(resolvedStaging, '.drawnext-pack.json'),
-        JSON.stringify({ installedAt: new Date().toISOString(), fileCount: entries.length }, null, 2),
+        JSON.stringify({ installedAt: new Date().toISOString(), fileCount: entries.length, version }, null, 2),
         'utf8',
       );
 
@@ -318,6 +361,7 @@ export class OfflinePackManager implements vscode.Disposable {
       await fsp.rename(stagingDir, this.packDir);
       this.cachedInstalled = true;
       this.cachedFileCount = entries.length;
+      this.cachedVersion = version;
       this.lifecycle.send('INSTALL_OK', `files=${entries.length}`);
       await this.ensureServerStarted();
       this.onDidChangeEmitter.fire();
@@ -359,7 +403,9 @@ export class OfflinePackManager implements vscode.Disposable {
         },
         async () => {
           const bytes = await vscode.workspace.fs.readFile(target!);
-          return this.importFromArchiveBytes(bytes);
+          // `drawio-33.0.9.zip`, as GitHub names its source archives.
+          const version = /^drawio-v?(\d+(?:\.\d+)+)\.(?:zip|war)$/i.exec(path.posix.basename(target!.path))?.[1];
+          return this.importFromArchiveBytes(bytes, version);
         },
       );
       void vscode.window.showInformationMessage(t('Offline Draw.io pack installed ({0} files).', count));
@@ -378,19 +424,19 @@ export class OfflinePackManager implements vscode.Disposable {
       void vscode.window.showWarningMessage(t('Offline pack download requires a trusted workspace.'));
       return false;
     }
-    const downloadUrl = customUrl || DEFAULT_RELEASE_WAR_URL;
     try {
       const count = await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: t('Downloading official Draw.io offline pack (draw.war)…'),
+          title: t('Downloading official Draw.io offline pack…'),
           cancellable: true,
         },
         async (progress, token) => {
           const ctrl = new AbortController();
           const cancelSub = token.onCancellationRequested(() => ctrl.abort());
           try {
-            const resp = await fetch(downloadUrl, { signal: ctrl.signal });
+            const { url, version } = customUrl ? { url: customUrl, version: undefined } : await resolveLatestPack(ctrl.signal);
+            const resp = await fetch(url, { signal: ctrl.signal });
             if (!resp.ok) {
               throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
             }
@@ -401,7 +447,7 @@ export class OfflinePackManager implements vscode.Disposable {
             }
             if (!resp.body) {
               const buf = new Uint8Array(await resp.arrayBuffer());
-              return await this.importFromArchiveBytes(buf);
+              return await this.importFromArchiveBytes(buf, version);
             }
             const reader = resp.body.getReader();
             const chunks: Uint8Array[] = [];
@@ -433,7 +479,7 @@ export class OfflinePackManager implements vscode.Disposable {
               }
             }
             const combined = Buffer.concat(chunks);
-            return await this.importFromArchiveBytes(combined);
+            return await this.importFromArchiveBytes(combined, version);
           } finally {
             cancelSub.dispose();
           }
@@ -455,6 +501,7 @@ export class OfflinePackManager implements vscode.Disposable {
     await fsp.rm(this.packDir, { recursive: true, force: true });
     this.cachedInstalled = false;
     this.cachedFileCount = 0;
+    this.cachedVersion = undefined;
     this.lifecycle.send('REMOVE_PACK');
     this.onDidChangeEmitter.fire();
     void vscode.window.setStatusBarMessage(t('Offline Draw.io pack removed'), 2500);

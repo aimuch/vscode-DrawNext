@@ -188,26 +188,12 @@
     return { node: document.importNode(svg, true), serialized: new XMLSerializer().serializeToString(svg), width: w, height: h };
   }
 
-  /** @param {string} theme @param {string} [look] */
-  async function loadMermaid(theme, look) {
-    const mermaid = await mermaidLoader.load();
-    mermaid.initialize({
-      startOnLoad: false,
-      theme: theme || 'default',
-      look: look === 'handDrawn' ? 'handDrawn' : 'classic',
-      securityLevel: 'strict',
-      htmlLabels: false,
-      flowchart: { htmlLabels: false },
-    });
-    return mermaid;
-  }
-
   let mmdSeq = 0;
   /**
    * @param {any} side
-   * @param {Promise<any> | undefined} mermaidReady
+   * @param {any} mermaidStyle
    */
-  async function resolveSideVisual(side, mermaidReady) {
+  async function resolveSideVisual(side, mermaidStyle) {
     if (!side || side.empty) {
       return null;
     }
@@ -219,12 +205,9 @@
       // Same id scheme as the preview: graph.js strips it so both versions stay comparable.
       const id = `drawnext-mermaid-${++mmdSeq}`;
       try {
-        const mermaid = await mermaidReady;
-        svgText = (await mermaid.render(id, svgText)).svg;
+        svgText = await mermaidLoader.render(id, svgText, mermaidStyle);
       } catch (err) {
         return { error: String((err && /** @type {any} */ (err).message) || err) };
-      } finally {
-        document.getElementById(`d${id}`)?.remove();
       }
     }
     const parsed = parseCleanSvg(svgText);
@@ -671,11 +654,9 @@
     badgeAfter.textContent = msg.after?.label || 'After';
 
     const epoch = ++loadEpoch;
-    const usesMermaid = [msg.before, msg.after].some((side) => side && !side.empty && side.renderKind === 'mermaid');
-    const mermaidReady = usesMermaid ? loadMermaid(msg.mermaidTheme, msg.mermaidLook) : undefined;
     const [visA, visB] = await Promise.all([
-      resolveSideVisual(msg.before, mermaidReady),
-      resolveSideVisual(msg.after, mermaidReady),
+      resolveSideVisual(msg.before, msg.mermaidStyle),
+      resolveSideVisual(msg.after, msg.mermaidStyle),
     ]);
     if (epoch !== loadEpoch) {
       return;

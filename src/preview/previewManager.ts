@@ -29,6 +29,7 @@ import { StateMachine, type MachineSnapshot, type TransitionRecord, type Transit
 import { config, decodeDataUri, getNonce, isDarkTheme, resolveAutoExportUri, saveBytes, withExtension } from '../util';
 import { extractWalkthroughSteps } from '../walkthrough/walkthroughCore';
 import { icon } from '../webviewIcons';
+import { mermaidStyle } from './mermaidStyle';
 import { RefreshPolicy } from './refreshPolicy';
 
 export type DiagramKind = 'mermaid' | 'plantuml' | 'dot' | 'wavedrom' | 'd2';
@@ -180,7 +181,7 @@ export interface RenderStatus {
   count: number;
 }
 
-type OffscreenResult = { data?: string; width?: number; height?: number; error?: string };
+type OffscreenResult = { data?: string; width?: number; height?: number; scale?: number; error?: string };
 
 /** Larger results are rendered again instead of being kept in memory. */
 const MAX_SNAPSHOT_CHARS = 4 * 1024 * 1024;
@@ -227,6 +228,9 @@ class DiagramPreview {
   private snapshot: { key: string; svg: string } | undefined;
   private selection: BlockSelectionState = { mode: 'cursor', line: undefined };
   private pageIndex = 0;
+  private fullScreen = false;
+  /** Number of editor groups when this one was maximised for the presentation; 0 if it was not. */
+  private maximizedAmong = 0;
   uri: vscode.Uri;
   kind: DiagramKind;
   locked: boolean;
@@ -335,17 +339,11 @@ class DiagramPreview {
 
   private buildLocalizedLabels(): Record<string, string> {
     return {
-      locked: t('Locked'),
       pin: t('Pin'),
-      bgAuto: t('Bg: Auto'),
-      bgLight: t('Bg: Light'),
-      bgDark: t('Bg: Dark'),
-      bgGrid: t('Bg: Grid'),
       zoomOut: t('Zoom out'),
       zoomLevel: t('Zoom level'),
       resetZoom: t('Reset zoom (100%)'),
       zoomIn: t('Zoom in'),
-      fit: t('Fit'),
       fitTitle: t('Fit to window'),
       fitWidth: t('Fit width'),
       bgTitle: t('Preview background'),
@@ -355,7 +353,6 @@ class DiagramPreview {
       bgOptGrid: t('Checkerboard'),
       map: t('Map'),
       mapTitle: t('Toggle minimap (m)'),
-      find: t('Find'),
       findTitle: t('Find text in diagram (Cmd/Ctrl+F or /)'),
       present: t('Present'),
       presentTitle: t('Presentation & Spotlight mode (p)'),
@@ -387,6 +384,8 @@ class DiagramPreview {
       findNone: t('No results'),
       empty: t('Nothing to preview yet.'),
       walkthroughHint: t('{0} steps · ←/→'),
+      more: t('More'),
+      palette: t('Commands and nodes'),
       paletteTitle: t('Search commands and nodes (?)'),
       palettePlaceholder: t('Type a command or node name…'),
       paletteEmpty: t('No matching command or node'),
@@ -405,6 +404,34 @@ class DiagramPreview {
       traceNone: t('No relations'),
       traceLinked: t('{0} connected'),
     };
+  }
+
+  /** Presentation fills the screen: this group alone, in Zen Mode, without its side margins. */
+  private async setFullScreen(on: boolean): Promise<void> {
+    if (this.fullScreen === on) {
+      return;
+    }
+    this.fullScreen = on;
+    // Editor commands act on the active group; none of them is essential, so failures are ignored.
+    const run = async (command: string) => vscode.commands.executeCommand(`workbench.action.${command}`).then(undefined, () => undefined);
+    if (on) {
+      this.panel.reveal();
+      const groups = vscode.window.tabGroups.all.length;
+      this.maximizedAmong = groups > 1 ? groups : 0;
+      if (this.maximizedAmong) {
+        await run('toggleMaximizeEditorGroup');
+      }
+      await run('exitZenMode');
+      await run('toggleZenMode');
+      if (vscode.workspace.getConfiguration('zenMode').get('centerLayout', true)) {
+        await run('toggleCenteredLayout');
+      }
+      return;
+    }
+    await run('exitZenMode');
+    if (this.maximizedAmong === vscode.window.tabGroups.all.length) {
+      await run('toggleMaximizeEditorGroup');
+    }
   }
 
   pushConfig(): void {
@@ -517,8 +544,7 @@ class DiagramPreview {
         type: 'renderOffscreen',
         requestId,
         source,
-        theme: mermaidTheme(),
-        look: mermaidLook(),
+        style: mermaidStyle(),
         format,
       });
     });
@@ -552,9 +578,8 @@ class DiagramPreview {
     this.post({ type: 'walkthrough', steps: extractWalkthroughSteps(text) });
     const rev = this.renderRev + 1;
     if (this.kind === 'mermaid') {
-      const theme = mermaidTheme();
-      const look = mermaidLook();
-      const key = `${theme}\0${look}\0${text}`;
+      const style = mermaidStyle();
+      const key = `${style.theme}\0${style.look}\0${style.lines}\0${text}`;
       if (!force && key === this.lastBlockKey) {
         if (this.lifecycle.state === 'debouncing') {
           this.lifecycle.send('RENDER_OK', 'unchanged');
@@ -566,7 +591,7 @@ class DiagramPreview {
       this.lifecycle.send('START_RENDER');
       this.refresh.renderStarted();
       const svg = force && this.snapshot?.key === key ? this.snapshot.svg : undefined;
-      this.post({ type: 'mermaid', source: text, theme, look, rev, live, svg });
+      this.post({ type: 'mermaid', source: text, style, rev, live, svg });
       return;
     }
 
@@ -592,18 +617,28 @@ class DiagramPreview {
       this.refresh.renderStarted();
       const startedAt = performance.now();
       try {
-        const svg =
-          this.kind === 'dot'
-            ? await renderDotSvg(text, config().get('plantuml.dot', ''), vscode.workspace.isTrusted)
-            : this.kind === 'd2'
-              ? await renderD2Svg(text, config().get('d2.path', ''), vscode.workspace.isTrusted, { dark: isDarkTheme() })
-              : renderWaveDromToSvg(text);
+        let dark = isDarkTheme();
+        let svg: string;
+        /** Exports of these kinds are meant for documents, which are light. */
+        let exportSvg: string | undefined;
+        if (this.kind === 'dot') {
+          const dot = config().get('plantuml.dot', '');
+          const light = dark ? renderDotSvg(text, dot, vscode.workspace.isTrusted) : undefined;
+          light?.catch(() => undefined);
+          ({ svg, dark } = await renderDotSvg(text, dot, vscode.workspace.isTrusted, { dark }));
+          exportSvg = dark ? (await light)?.svg : undefined;
+        } else if (this.kind === 'd2') {
+          svg = await renderD2Svg(text, config().get('d2.path', ''), vscode.workspace.isTrusted, { dark });
+        } else {
+          svg = renderWaveDromToSvg(text, { dark });
+          exportSvg = dark ? renderWaveDromToSvg(text) : undefined;
+        }
         this.refresh.renderFinished(performance.now() - startedAt);
         if (!this.claimResult(rev)) {
           return;
         }
         this.diagnostics?.clear(this.uri);
-        this.post({ type: 'svg', svg, info: '', canNav: false });
+        this.post({ type: 'svg', svg, info: '', canNav: false, dark, exportSvg });
       } catch (err) {
         if (!this.claimResult(rev)) {
           return;
@@ -850,6 +885,10 @@ class DiagramPreview {
         break;
       case 'ready':
         this.webviewReady = true;
+        if (this.fullScreen) {
+          // The page was reloaded after being hidden.
+          this.post({ type: 'presentation', on: true });
+        }
         await this.update(true, false);
         break;
       case 'toggleLock':
@@ -866,11 +905,12 @@ class DiagramPreview {
           await saveBytes(withExtension(this.uri, '.svg'), Buffer.from(msg.data, 'utf8'), { SVG: ['svg'] });
         } else if (msg.format === 'png') {
           await saveBytes(withExtension(this.uri, '.png'), decodeDataUri(msg.data), { PNG: ['png'] });
+          warnReducedScale(msg.scale);
         } else if (msg.format === 'pdf') {
           const pngBytes = decodeDataUri(msg.data);
-          const scale = Math.max(1, config().get<number>('preview.pngScale', 2));
-          const pdfBytes = buildPdfDocument([{ bytes: pngBytes, format: 'png', scale }]);
+          const pdfBytes = buildPdfDocument([{ bytes: pngBytes, format: 'png', scale: msg.scale ?? 1 }]);
           await saveBytes(withExtension(this.uri, '.pdf'), pdfBytes, { PDF: ['pdf'] });
+          warnReducedScale(msg.scale);
         } else if (msg.format === 'html') {
           const steps = this.document ? extractWalkthroughSteps(this.document.getText()) : [];
           const html = buildInteractiveHtmlBundle({
@@ -893,8 +933,7 @@ class DiagramPreview {
           bytes = Buffer.from(msg.data, 'utf8');
         } else if (msg.format === 'pdf') {
           const pngBytes = decodeDataUri(msg.data);
-          const scale = Math.max(1, config().get<number>('preview.pngScale', 2));
-          bytes = buildPdfDocument([{ bytes: pngBytes, format: 'png', scale }]);
+          bytes = buildPdfDocument([{ bytes: pngBytes, format: 'png', scale: msg.scale ?? 1 }]);
         } else {
           bytes = decodeDataUri(msg.data);
         }
@@ -913,6 +952,9 @@ class DiagramPreview {
         break;
       case 'error':
         void vscode.window.showErrorMessage(msg.message ?? 'Unknown error');
+        break;
+      case 'presentation':
+        await this.setFullScreen(msg.on === true);
         break;
       case 'openSource':
         await this.jumpToSource(msg.label);
@@ -986,57 +1028,6 @@ class DiagramPreview {
   data-err-mermaid-load="${tr('Mermaid library failed to load.')}"
   data-err-png-raster="${tr('PNG export failed: the SVG could not be rasterized. Try exporting as SVG.')}"
 >
-  <div id="toolbar" role="toolbar" aria-label="${tr('Preview')}">
-    <div class="dg-btn-group" role="group">
-      <button id="zoomOut" class="dg-btn dg-btn--outline dg-btn--icon" type="button" title="${tr('Zoom out')}" aria-label="${tr('Zoom out')}">${icon('zoomOut')}</button>
-      <button id="zoomLabel" class="dg-btn dg-btn--outline" type="button" aria-controls="zoomDropdown" title="${tr('Zoom level')}">100%</button>
-      <button id="zoomIn" class="dg-btn dg-btn--outline dg-btn--icon" type="button" title="${tr('Zoom in')}" aria-label="${tr('Zoom in')}">${icon('zoomIn')}</button>
-    </div>
-    <div id="zoomDropdown" class="dg-menu dg-menu--compact" role="menu" aria-labelledby="zoomLabel" hidden>
-      ${[50, 75, 100, 150, 200]
-        .map((z) => `<button class="dg-menu-item" type="button" role="menuitem" data-zoom="${z}"><span class="btn-label">${z}%</span>${z === 100 ? '<kbd class="dg-kbd">0</kbd>' : ''}</button>`)
-        .join('\n      ')}
-      <div class="menu-divider" role="separator"></div>
-      <button id="zoomFit" class="dg-menu-item" type="button" role="menuitem">${icon('fit')}<span class="btn-label">${tr('Fit to window')}</span><kbd class="dg-kbd">F</kbd></button>
-      <button id="zoomFitWidth" class="dg-menu-item" type="button" role="menuitem">${icon('fitWidth')}<span class="btn-label">${tr('Fit width')}</span><kbd class="dg-kbd">W</kbd></button>
-    </div>
-    <button id="fit" class="dg-btn dg-btn--ghost" type="button" title="${tr('Fit to window')}">${icon('fit')}<span class="btn-label">${tr('Fit')}</span></button>
-    <span class="dg-sep"></span>
-    <button id="bgToggle" class="dg-btn dg-btn--ghost" type="button" aria-controls="bgDropdown" title="${tr('Preview background')}">${icon('background')}<span class="btn-label">${tr('Bg: Auto')}</span>${icon('chevronDown', 14).replace('class="dg-icon"', 'class="dg-icon dg-chevron"')}</button>
-    <div id="bgDropdown" class="dg-menu dg-menu--compact" role="menu" aria-labelledby="bgToggle" hidden>
-      <button class="dg-menu-item" type="button" role="menuitemradio" aria-checked="true" data-bg-mode="auto"><span class="bg-swatch"></span><span class="btn-label">${tr('Follow theme')}</span>${icon('check', 14)}</button>
-      <button class="dg-menu-item" type="button" role="menuitemradio" aria-checked="false" data-bg-mode="light"><span class="bg-swatch"></span><span class="btn-label">${tr('Light')}</span>${icon('check', 14)}</button>
-      <button class="dg-menu-item" type="button" role="menuitemradio" aria-checked="false" data-bg-mode="dark"><span class="bg-swatch"></span><span class="btn-label">${tr('Dark')}</span>${icon('check', 14)}</button>
-      <button class="dg-menu-item" type="button" role="menuitemradio" aria-checked="false" data-bg-mode="grid"><span class="bg-swatch"></span><span class="btn-label">${tr('Checkerboard')}</span>${icon('check', 14)}</button>
-    </div>
-    <button id="mapToggle" class="dg-btn dg-btn--ghost" type="button" title="${tr('Toggle minimap (m)')}">${icon('map')}<span class="btn-label">${tr('Map')}</span></button>
-    <button id="findToggle" class="dg-btn dg-btn--ghost" type="button" title="${tr('Find text in diagram (Cmd/Ctrl+F or /)')}">${icon('search')}<span class="btn-label">${tr('Find')}</span></button>
-    <button id="presentToggle" class="dg-btn dg-btn--ghost" type="button" title="${tr('Presentation & Spotlight mode (p)')}">${icon('presentation')}<span class="btn-label">${tr('Present')}</span></button>
-    <button id="lockToggle" class="dg-btn dg-btn--ghost" type="button" title="${tr('Lock or unlock preview to current file')}">${icon('pin')}<span class="btn-label">${tr('Pin')}</span></button>
-    <span class="dg-sep"></span>
-    <div class="toolbar-dropdown">
-      <button id="exportMenuBtn" class="dg-btn dg-btn--outline" type="button" aria-controls="exportDropdown" title="${tr('Export or copy diagram')}">${icon('download')}<span class="btn-label">${tr('Export')}</span>${icon('chevronDown', 14).replace('class="dg-icon"', 'class="dg-icon dg-chevron"')}</button>
-      <div id="exportDropdown" class="dg-menu" role="menu" aria-labelledby="exportMenuBtn" hidden>
-        <button id="exportSvg" class="dg-menu-item" type="button" role="menuitem" title="${tr('Export as SVG')}">${icon('vector')}<span class="btn-label">${tr('Export as SVG')}</span></button>
-        <button id="exportPng" class="dg-menu-item" type="button" role="menuitem" title="${tr('Export as PNG')}">${icon('photo')}<span class="btn-label">${tr('Export as PNG')}</span></button>
-        <button id="exportPdf" class="dg-menu-item" type="button" role="menuitem" title="${tr('Export as PDF')}">${icon('pdf')}<span class="btn-label">${tr('Export as PDF')}</span></button>
-        <button id="exportHtml" class="dg-menu-item" type="button" role="menuitem" title="${tr('Export standalone interactive HTML presentation')}">${icon('fileCode')}<span class="btn-label">${tr('Export as Interactive HTML')}</span></button>
-        <div class="menu-divider" role="separator"></div>
-        <button id="copySvg" class="dg-menu-item" type="button" role="menuitem" title="${tr('Copy SVG to clipboard')}">${icon('copy')}<span class="btn-label">${tr('Copy SVG')}</span></button>
-        <button id="copyPng" class="dg-menu-item" type="button" role="menuitem" title="${tr('Copy PNG image to clipboard')}">${icon('copy')}<span class="btn-label">${tr('Copy PNG')}</span></button>
-      </div>
-    </div>
-    <div class="nav-cluster">
-      <button id="prevItem" class="dg-btn dg-btn--ghost dg-btn--icon nav-btn" type="button" title="${tr('Previous diagram or page ([)')}" aria-label="${tr('Previous diagram or page ([)')}" hidden>${icon('chevronLeft')}</button>
-      <span id="info"></span>
-      <button id="nextItem" class="dg-btn dg-btn--ghost dg-btn--icon nav-btn" type="button" title="${tr('Next diagram or page (])')}" aria-label="${tr('Next diagram or page (])')}" hidden>${icon('chevronRight')}</button>
-    </div>
-    <span class="toolbar-spacer"></span>
-    <span id="spinner" role="status" hidden><span class="dg-spinner"></span><span class="btn-label">${tr('Rendering…')}</span></span>
-    <button id="paletteBtn" class="dg-btn dg-btn--ghost dg-btn--icon" type="button" aria-haspopup="dialog" title="${tr('Search commands and nodes (?)')}" aria-label="${tr('Search commands and nodes (?)')}">${icon('command')}</button>
-    <button id="aiStudioBtn" class="dg-btn dg-btn--ai" type="button" title="${tr('Open AI Diagram Studio')}">${icon('sparkles')}<span class="btn-label">AI</span></button>
-    <button id="settingsToggle" class="dg-btn dg-btn--ghost dg-btn--icon" type="button" title="${tr('Settings')}" aria-label="${tr('Settings')}">${icon('settings')}</button>
-  </div>
   <div id="stage">
     <div id="canvas"></div>
     <div id="presentHud" class="dg-float" hidden>
@@ -1083,12 +1074,69 @@ class DiagramPreview {
       <div id="minimapViewport"></div>
     </div>
   </div>
+  <div id="toolbar" class="dg-float" role="toolbar" aria-label="${tr('Preview')}">
+    <span id="spinner" role="status" title="${tr('Rendering…')}" hidden><span class="dg-spinner"></span><span class="btn-label sr-only">${tr('Rendering…')}</span></span>
+    <div id="navCluster" class="nav-cluster">
+      <button id="prevItem" class="dg-btn dg-btn--ghost dg-btn--icon" type="button" title="${tr('Previous diagram or page ([)')}" aria-label="${tr('Previous diagram or page ([)')}" hidden>${icon('chevronLeft')}</button>
+      <span id="info"></span>
+      <button id="nextItem" class="dg-btn dg-btn--ghost dg-btn--icon" type="button" title="${tr('Next diagram or page (])')}" aria-label="${tr('Next diagram or page (])')}" hidden>${icon('chevronRight')}</button>
+      <span class="dg-sep"></span>
+    </div>
+    <button id="zoomOut" class="dg-btn dg-btn--ghost dg-btn--icon" type="button" title="${tr('Zoom out')}" aria-label="${tr('Zoom out')}">${icon('zoomOut')}</button>
+    <button id="zoomLabel" class="dg-btn dg-btn--ghost" type="button" aria-controls="zoomDropdown" title="${tr('Zoom level')}">100%</button>
+    <button id="zoomIn" class="dg-btn dg-btn--ghost dg-btn--icon" type="button" title="${tr('Zoom in')}" aria-label="${tr('Zoom in')}">${icon('zoomIn')}</button>
+    <span class="dg-sep"></span>
+    <button id="findToggle" class="dg-btn dg-btn--ghost dg-btn--icon" type="button" title="${tr('Find text in diagram (Cmd/Ctrl+F or /)')}" aria-label="${tr('Find text in diagram (Cmd/Ctrl+F or /)')}">${icon('search')}</button>
+    <button id="exportMenuBtn" class="dg-btn dg-btn--ghost dg-btn--icon" type="button" aria-controls="exportDropdown" title="${tr('Export or copy diagram')}" aria-label="${tr('Export or copy diagram')}">${icon('download')}</button>
+    <button id="moreBtn" class="dg-btn dg-btn--ghost dg-btn--icon" type="button" aria-controls="moreDropdown" title="${tr('More')}" aria-label="${tr('More')}">${icon('more')}</button>
+  </div>
+  <div id="zoomDropdown" class="dg-menu dg-menu--compact" role="menu" aria-labelledby="zoomLabel" hidden>
+    <button id="zoomFit" class="dg-menu-item" type="button" role="menuitem">${icon('fit')}<span class="btn-label">${tr('Fit to window')}</span><kbd class="dg-kbd">F</kbd></button>
+    <button id="zoomFitWidth" class="dg-menu-item" type="button" role="menuitem">${icon('fitWidth')}<span class="btn-label">${tr('Fit width')}</span><kbd class="dg-kbd">W</kbd></button>
+    <div class="menu-divider" role="separator"></div>
+    ${[50, 75, 100, 150, 200]
+      .map((z) => `<button class="dg-menu-item" type="button" role="menuitem" data-zoom="${z}"><span class="btn-label">${z}%</span>${z === 100 ? '<kbd class="dg-kbd">0</kbd>' : ''}</button>`)
+      .join('\n    ')}
+  </div>
+  <div id="exportDropdown" class="dg-menu" role="menu" aria-labelledby="exportMenuBtn" hidden>
+    <button id="exportSvg" class="dg-menu-item" type="button" role="menuitem" title="${tr('Export as SVG')}">${icon('vector')}<span class="btn-label">${tr('Export as SVG')}</span></button>
+    <button id="exportPng" class="dg-menu-item" type="button" role="menuitem" title="${tr('Export as PNG')}">${icon('photo')}<span class="btn-label">${tr('Export as PNG')}</span></button>
+    <button id="exportPdf" class="dg-menu-item" type="button" role="menuitem" title="${tr('Export as PDF')}">${icon('pdf')}<span class="btn-label">${tr('Export as PDF')}</span></button>
+    <button id="exportHtml" class="dg-menu-item" type="button" role="menuitem" title="${tr('Export standalone interactive HTML presentation')}">${icon('fileCode')}<span class="btn-label">${tr('Export as Interactive HTML')}</span></button>
+    <div class="menu-divider" role="separator"></div>
+    <button id="copySvg" class="dg-menu-item" type="button" role="menuitem" title="${tr('Copy SVG to clipboard')}">${icon('copy')}<span class="btn-label">${tr('Copy SVG')}</span></button>
+    <button id="copyPng" class="dg-menu-item" type="button" role="menuitem" title="${tr('Copy PNG image to clipboard')}">${icon('copy')}<span class="btn-label">${tr('Copy PNG')}</span></button>
+  </div>
+  <div id="moreDropdown" class="dg-menu" role="menu" aria-labelledby="moreBtn" hidden>
+    <button id="presentToggle" class="dg-menu-item" type="button" role="menuitem" title="${tr('Presentation & Spotlight mode (p)')}">${icon('presentation')}<span class="btn-label">${tr('Present')}</span><kbd class="dg-kbd">P</kbd></button>
+    <button id="mapToggle" class="dg-menu-item" type="button" role="menuitemcheckbox" aria-checked="false" title="${tr('Toggle minimap (m)')}">${icon('map')}<span class="btn-label">${tr('Map')}</span>${icon('check', 14).replace('class="dg-icon"', 'class="dg-icon dg-check"')}<kbd class="dg-kbd">M</kbd></button>
+    <button id="lockToggle" class="dg-menu-item" type="button" role="menuitemcheckbox" aria-checked="false" title="${tr('Lock or unlock preview to current file')}">${icon('pin')}<span class="btn-label">${tr('Pin')}</span>${icon('check', 14).replace('class="dg-icon"', 'class="dg-icon dg-check"')}</button>
+    <div class="menu-divider" role="separator"></div>
+    <div id="bgOptions" class="bg-options" role="group" aria-label="${tr('Preview background')}">
+      ${icon('background')}<span id="bgLabel" class="btn-label">${tr('Preview background')}</span>
+      ${(
+        [
+          ['auto', 'Follow theme'],
+          ['light', 'Light'],
+          ['dark', 'Dark'],
+          ['grid', 'Checkerboard'],
+        ] as const
+      )
+        .map(([mode, label]) => `<button type="button" role="menuitemradio" aria-checked="${mode === 'auto'}" data-bg-mode="${mode}" title="${tr(label)}" aria-label="${tr(label)}"><span class="bg-swatch"></span></button>`)
+        .join('')}
+    </div>
+    <div class="menu-divider" role="separator"></div>
+    <button id="aiStudioBtn" class="dg-menu-item" type="button" role="menuitem" title="${tr('Open AI Diagram Studio')}">${icon('sparkles')}<span class="btn-label">${tr('Open AI Diagram Studio')}</span></button>
+    <button id="paletteBtn" class="dg-menu-item" type="button" role="menuitem" aria-haspopup="dialog" title="${tr('Search commands and nodes (?)')}">${icon('command')}<span class="btn-label">${tr('Commands and nodes')}</span><kbd class="dg-kbd">?</kbd></button>
+    <button id="settingsToggle" class="dg-menu-item" type="button" role="menuitem">${icon('settings')}<span class="btn-label">${tr('Settings')}</span></button>
+  </div>
   <pre id="error" role="alert" hidden></pre>
   <button id="aiFixBtn" class="dg-btn dg-btn--primary dg-btn--sm" type="button" hidden>${icon('sparkles')}<span class="btn-label">${tr('Fix with AI')}</span></button>
   <div id="empty" hidden><span class="empty-icon">${icon('diagram', 28)}</span><span class="btn-label">${tr('Nothing to preview yet.')}</span></div>
   ${mermaidScript}
   <script nonce="${nonce}" src="${media('shared', 'settingsDrawer.js')}"></script>
   <script nonce="${nonce}" src="${media('shared', 'ui.js')}"></script>
+  <script nonce="${nonce}" src="${media('shared', 'raster.js')}"></script>
   <script nonce="${nonce}" src="${media('preview', 'graph.js')}"></script>
   <script nonce="${nonce}" src="${media('preview', 'main.js')}"></script>
 </body>
@@ -1107,26 +1155,29 @@ class DiagramPreview {
     this.flushPendingOffscreen('Preview disposed');
     this.lifecycle.send('DISPOSE');
     this.renderer.dispose();
+    void this.setFullScreen(false);
     this.disposables.forEach((d) => d.dispose());
     this.panel.dispose();
     this.onDispose();
   }
 }
 
+/** Browsers cannot encode images beyond a certain size, so huge diagrams get a smaller scale. */
+function warnReducedScale(used: number | undefined): void {
+  const wanted = Math.max(1, config().get<number>('preview.pngScale', 2));
+  if (used !== undefined && used < wanted * 0.99) {
+    void vscode.window.showWarningMessage(
+      t('The diagram is too large for {0}× and was exported at {1}×. Use SVG for full detail.', wanted, Math.round(used * 100) / 100),
+    );
+  }
+}
+
+function rasterErrorText(): string {
+  return t('PNG export failed: the SVG could not be rasterized. Try exporting as SVG.');
+}
+
 function escapeAttr(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-}
-
-export function mermaidTheme(): string {
-  const theme = config().get<string>('mermaid.theme', 'auto');
-  if (theme === 'auto') {
-    return isDarkTheme() ? 'dark' : 'default';
-  }
-  return theme;
-}
-
-export function mermaidLook(): 'classic' | 'handDrawn' {
-  return config().get<string>('mermaid.look', 'classic') === 'handDrawn' ? 'handDrawn' : 'classic';
 }
 
 export type OffscreenWorkerPhase = 'cold' | 'booting' | 'busy' | 'warm_idle' | 'disposed';
@@ -1420,25 +1471,23 @@ export class PreviewManager implements vscode.WebviewPanelSerializer {
     if (format === 'svg') {
       return Buffer.from(result.data, 'utf8');
     }
-    const pngBytes = decodeDataUri(result.data);
+    const png = { bytes: decodeDataUri(result.data), scale: result.scale ?? 1 };
     if (format === 'pdf') {
-      const scale = Math.max(1, config().get<number>('preview.pngScale', 2));
-      return buildPdfDocument([{ bytes: pngBytes, format: 'png', scale }]);
+      return buildPdfDocument([{ bytes: png.bytes, format: 'png', scale: png.scale }]);
     }
-    return pngBytes;
+    return png.bytes;
   }
 
   async renderDotBytes(source: string, format: 'svg' | 'png' | 'pdf'): Promise<Uint8Array> {
-    const svg = await renderDotSvg(source, config().get('plantuml.dot', ''), vscode.workspace.isTrusted);
+    const { svg } = await renderDotSvg(source, config().get('plantuml.dot', ''), vscode.workspace.isTrusted);
     if (format === 'svg') {
       return Buffer.from(svg, 'utf8');
     }
-    const pngBytes = await this.rasterizeSvgToPngBytes(svg);
+    const png = await this.rasterizeSvg(svg);
     if (format === 'pdf') {
-      const scale = Math.max(1, config().get<number>('preview.pngScale', 2));
-      return buildPdfDocument([{ bytes: pngBytes, format: 'png', scale }]);
+      return buildPdfDocument([{ bytes: png.bytes, format: 'png', scale: png.scale }]);
     }
-    return pngBytes;
+    return png.bytes;
   }
 
   async renderWaveDromBytes(source: string, format: 'svg' | 'png' | 'pdf'): Promise<Uint8Array> {
@@ -1446,12 +1495,11 @@ export class PreviewManager implements vscode.WebviewPanelSerializer {
     if (format === 'svg') {
       return Buffer.from(svg, 'utf8');
     }
-    const pngBytes = await this.rasterizeSvgToPngBytes(svg);
+    const png = await this.rasterizeSvg(svg);
     if (format === 'pdf') {
-      const scale = Math.max(1, config().get<number>('preview.pngScale', 2));
-      return buildPdfDocument([{ bytes: pngBytes, format: 'png', scale }]);
+      return buildPdfDocument([{ bytes: png.bytes, format: 'png', scale: png.scale }]);
     }
-    return pngBytes;
+    return png.bytes;
   }
 
   async renderD2Bytes(source: string, format: 'svg' | 'png' | 'pdf'): Promise<Uint8Array> {
@@ -1459,23 +1507,24 @@ export class PreviewManager implements vscode.WebviewPanelSerializer {
     if (format === 'svg') {
       return Buffer.from(svg, 'utf8');
     }
-    const pngBytes = await this.rasterizeSvgToPngBytes(svg);
+    const png = await this.rasterizeSvg(svg);
     if (format === 'pdf') {
-      const scale = Math.max(1, config().get<number>('preview.pngScale', 2));
-      return buildPdfDocument([{ bytes: pngBytes, format: 'png', scale }]);
+      return buildPdfDocument([{ bytes: png.bytes, format: 'png', scale: png.scale }]);
     }
-    return pngBytes;
+    return png.bytes;
   }
 
-  /**
-   * Rasterizes an arbitrary standalone SVG string into PNG bytes via the background webview worker.
-   */
   async rasterizeSvgToPngBytes(svgMarkup: string): Promise<Uint8Array> {
+    return (await this.rasterizeSvg(svgMarkup)).bytes;
+  }
+
+  /** Turns a standalone SVG into a PNG in the background page, and tells the scale it used. */
+  private async rasterizeSvg(svgMarkup: string): Promise<{ bytes: Uint8Array; scale: number }> {
     const res = await this.runInWorkerWebview(svgMarkup, 'png', 'svg_raster');
     if (res.error || !res.data) {
-      throw new Error(res.error ?? t('PNG export failed: the SVG could not be rasterized. Try exporting as SVG.'));
+      throw new Error(res.error ?? rasterErrorText());
     }
-    return decodeDataUri(res.data);
+    return { bytes: decodeDataUri(res.data), scale: res.scale ?? 1 };
   }
 
   private async runInWorkerWebview(
@@ -1499,11 +1548,10 @@ export class PreviewManager implements vscode.WebviewPanelSerializer {
       );
       this.workerPanel = panel;
       const nonce = getNonce();
-      const mermaidUri = panel.webview.asWebviewUri(vscode.Uri.joinPath(media, 'vendor', 'mermaid.js'));
       const pngScale = Math.max(1, config().get<number>('preview.pngScale', 2));
 
       this.workerReady = new Promise<void>((resolveReady) => {
-        const sub = panel.webview.onDidReceiveMessage((msg: { type: string; requestId?: number; data?: string; width?: number; height?: number; error?: string }) => {
+        const sub = panel.webview.onDidReceiveMessage((msg: OffscreenResult & { type: string; requestId?: number }) => {
           if (msg.type === 'workerReady') {
             this.workerLifecycle.send('WORKER_READY');
             resolveReady();
@@ -1528,97 +1576,14 @@ export class PreviewManager implements vscode.WebviewPanelSerializer {
         });
       });
 
+      const src = (name: string) => panel.webview.asWebviewUri(vscode.Uri.joinPath(media, 'shared', name));
       const csp = `default-src 'none'; img-src ${panel.webview.cspSource} data: blob:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';`;
       panel.webview.html = /* html */ `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="${csp}"></head>
-<body>
-<script nonce="${nonce}">
-(function () {
-  let mermaid;
-  const vscode = acquireVsCodeApi();
-  let seq = 0;
-  let lastTheme = '';
-  let jobChain = Promise.resolve();
-
-  function rasterizeSerializedSvg(serialized, w, h, requestId) {
-    const scale = ${pngScale};
-    const url = URL.createObjectURL(new Blob([serialized], { type: 'image/svg+xml' }));
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        try {
-          const c = document.createElement('canvas');
-          c.width = Math.ceil(w * scale);
-          c.height = Math.ceil(h * scale);
-          const ctx = c.getContext('2d');
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, c.width, c.height);
-          ctx.drawImage(img, 0, 0, c.width, c.height);
-          vscode.postMessage({ type: 'offscreenRendered', requestId, data: c.toDataURL('image/png'), width: w, height: h });
-        } catch (e) {
-          vscode.postMessage({ type: 'offscreenRendered', requestId, error: String(e && e.message || e) });
-        } finally {
-          URL.revokeObjectURL(url);
-          resolve();
-        }
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        vscode.postMessage({ type: 'offscreenRendered', requestId, error: 'Rasterization failed' });
-        resolve();
-      };
-      img.src = url;
-    });
-  }
-
-  window.addEventListener('message', (ev) => {
-    const msg = ev.data;
-    if (!msg || msg.type !== 'renderOffscreen') return;
-    jobChain = jobChain.then(async () => {
-      try {
-        let svgMarkup = msg.source;
-        if (msg.jobKind !== 'svg_raster') {
-          mermaid = mermaid || (await import('${mermaidUri}')).default;
-          const renderKey = (msg.theme || 'default') + ':' + (msg.look === 'handDrawn' ? 'handDrawn' : 'classic');
-          if (renderKey !== lastTheme) {
-            mermaid.initialize({
-              startOnLoad: false,
-              theme: msg.theme || 'default',
-              look: msg.look === 'handDrawn' ? 'handDrawn' : 'classic',
-              securityLevel: 'strict',
-              htmlLabels: false,
-              flowchart: { htmlLabels: false },
-            });
-            lastTheme = renderKey;
-          }
-          const id = 'dg-worker-' + (++seq);
-          const out = await mermaid.render(id, msg.source);
-          document.getElementById('d' + id)?.remove();
-          svgMarkup = out.svg;
-        }
-        const doc = new DOMParser().parseFromString(svgMarkup, 'image/svg+xml');
-        const svg = doc.documentElement;
-        const vb = svg.viewBox && svg.viewBox.baseVal;
-        const w = (vb && vb.width > 0 ? vb.width : parseFloat(svg.getAttribute('width') || '400')) || 400;
-        const h = (vb && vb.height > 0 ? vb.height : parseFloat(svg.getAttribute('height') || '300')) || 300;
-        svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-        svg.setAttribute('width', String(w));
-        svg.setAttribute('height', String(h));
-        svg.removeAttribute('style');
-        const serialized = new XMLSerializer().serializeToString(svg);
-        if (msg.format === 'svg') {
-          vscode.postMessage({ type: 'offscreenRendered', requestId: msg.requestId, data: serialized, width: w, height: h });
-          return;
-        }
-        await rasterizeSerializedSvg(serialized, w, h, msg.requestId);
-      } catch (err) {
-        vscode.postMessage({ type: 'offscreenRendered', requestId: msg.requestId, error: String(err && err.message || err) });
-      }
-    });
-  });
-  vscode.postMessage({ type: 'workerReady' });
-})();
-</script>
+<body data-png-scale="${pngScale}" data-err-png-raster="${escapeAttr(rasterErrorText())}">
+<script nonce="${nonce}" src="${src('raster.js')}"></script>
+<script nonce="${nonce}" src="${src('mermaidLoader.js')}"></script>
+<script nonce="${nonce}" src="${src('exportWorker.js')}"></script>
 </body></html>`;
     }
 
@@ -1642,8 +1607,7 @@ export class PreviewManager implements vscode.WebviewPanelSerializer {
         type: 'renderOffscreen',
         requestId,
         source,
-        theme: mermaidTheme(),
-        look: mermaidLook(),
+        style: mermaidStyle(),
         format,
         jobKind,
       });

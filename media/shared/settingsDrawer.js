@@ -85,6 +85,7 @@
     'ai.model': ['ai', 'model'],
     'mermaid.theme': ['preview', 'mermaidTheme'],
     'mermaid.look': ['preview', 'mermaidLook'],
+    'mermaid.lines': ['preview', 'mermaidLines'],
     'preview.pngScale': ['preview', 'pngScale'],
     'preview.pngTransparent': ['preview', 'pngTransparent'],
     'preview.followActiveEditor': ['preview', 'followActiveEditor'],
@@ -117,13 +118,15 @@
   }
 
   /**
-   * @param {{ postMessage: (msg: any) => void, standalone?: boolean, onVisibilityChange?: (open: boolean) => void }} opts
+   * @param {{ postMessage: (msg: any) => void, standalone?: boolean, page?: string, onVisibilityChange?: (open: boolean) => void }} opts
    */
   function createDrawNextSettingsDrawer(opts) {
     const standalone = opts.standalone === true;
     /** @type {any} */
     let state = null;
     let visible = standalone;
+    /** Section on screen; each surface opens on the settings that concern it. */
+    let page = `dgSection-${opts.page || 'preview'}`;
 
     const backdrop = h('div', { id: 'settingsBackdrop' });
     if (!standalone) {
@@ -131,13 +134,10 @@
     }
 
     const titleEl = h('h2', { id: 'settingsTitle' });
-    const zhQuickBtn = h('button', { type: 'button', role: 'radio', dataset: { fid: 'lang-zh' } }, '中');
-    const enQuickBtn = h('button', { type: 'button', role: 'radio', dataset: { fid: 'lang-en' } }, 'EN');
-    const langQuick = h('div', { id: 'settingsLangQuick', role: 'radiogroup' }, zhQuickBtn, enQuickBtn);
     const closeBtn = standalone ? null : h('button', { type: 'button', id: 'settingsClose' }, createCloseIconSvg());
-    const headerEl = h('div', { id: 'settingsHeader' }, titleEl, langQuick, closeBtn);
+    const headerEl = h('div', { id: 'settingsHeader' }, titleEl, closeBtn);
     const searchInput = h('input', { type: 'text', id: 'settingsSearch', spellcheck: 'false', autocomplete: 'off' });
-    const navEl = h('nav', { id: 'settingsNav' });
+    const navEl = h('div', { id: 'settingsNav', role: 'tablist' });
     const toolsEl = h('div', { id: 'settingsTools' }, h('div', { className: 'settingsSearchBox' }, createSearchIconSvg(), searchInput), navEl);
     const emptyEl = h('p', { id: 'settingsEmpty', role: 'status' });
     emptyEl.hidden = true;
@@ -300,6 +300,11 @@
       return h('div', { className: 'settingsRow', dataset: { search: '' } }, h('span', { className: 'settingsLabel', id }, label), group);
     }
 
+    /** One bordered list of rows. @param {...HTMLElement} rows */
+    function buildList(...rows) {
+      return h('div', { className: 'settingsList' }, ...rows);
+    }
+
     /**
      * shadcn Field + Switch: the whole row is the label, the switch sits at its end.
      * @param {string} setting
@@ -397,7 +402,7 @@
           row.hidden = !words.every((w) => text.includes(w));
           visible += row.hidden ? 0 : 1;
         }
-        for (const group of /** @type {NodeListOf<HTMLElement>} */ (section.querySelectorAll('.settingsCard, .settingsSwitches'))) {
+        for (const group of /** @type {NodeListOf<HTMLElement>} */ (section.querySelectorAll('.settingsCard, .settingsSwitches, .settingsList'))) {
           group.hidden = !group.querySelector('[data-search]:not([hidden])');
         }
         section.hidden = visible === 0;
@@ -405,30 +410,41 @@
       }
       emptyEl.hidden = any;
       navEl.hidden = words.length > 0;
+      showPage();
     }
 
-    /** Marks the section currently at the top of the scroll area. */
-    function syncNav() {
+    /** Shows one page; a search looks through all of them. */
+    function showPage() {
+      const searching = searchInput.value.trim() !== '';
       const sections = /** @type {HTMLElement[]} */ (Array.from(contentEl.querySelectorAll('.settingsSection')));
-      const top = contentEl.getBoundingClientRect().top + 40;
-      let current = sections[0];
-      for (const section of sections) {
-        if (section.getBoundingClientRect().top <= top) current = section;
+      if (!sections.some((section) => section.id === page)) {
+        page = sections[0]?.id;
       }
-      if (contentEl.scrollTop > 0 && contentEl.scrollTop + contentEl.clientHeight >= contentEl.scrollHeight - 2) {
-        current = sections[sections.length - 1];
+      if (!searching) {
+        sections.forEach((section) => (section.hidden = section.id !== page));
       }
       navEl.querySelectorAll('button').forEach((btn) => {
-        if (btn.dataset.target === current?.id) btn.setAttribute('aria-current', 'true');
-        else btn.removeAttribute('aria-current');
+        const current = btn.dataset.target === page;
+        btn.setAttribute('aria-selected', String(current));
+        btn.tabIndex = current ? 0 : -1;
+        if (current) {
+          // Not scrollIntoView(): it would also scroll the page to the drawer while it slides in.
+          navEl.scrollLeft = btn.offsetLeft - (navEl.clientWidth - btn.offsetWidth) / 2;
+        }
       });
+    }
+
+    /** @param {string} id */
+    function openPage(id) {
+      page = id;
+      applyFilter();
+      contentEl.scrollTop = 0;
     }
 
     function render() {
       if (!state) {
         return;
       }
-      const eff = activeLang();
       titleEl.textContent = tr('title');
       if (closeBtn) {
         closeBtn.title = tr('close');
@@ -437,17 +453,7 @@
       searchInput.placeholder = tr('search');
       searchInput.setAttribute('aria-label', tr('search'));
       emptyEl.textContent = tr('noMatch');
-      langQuick.setAttribute('aria-label', tr('navLang'));
       openExtBtn.textContent = tr('openVscodeSettings');
-
-      for (const [btn, lang] of /** @type {Array<[HTMLButtonElement, string]>} */ ([
-        [zhQuickBtn, 'zh-cn'],
-        [enQuickBtn, 'en'],
-      ])) {
-        btn.classList.toggle('selected', eff === lang);
-        btn.setAttribute('aria-checked', String(eff === lang));
-        btn.tabIndex = eff === lang ? 0 : -1;
-      }
 
       const vscodeDisplay = /^zh\b/i.test(state.vscodeLanguage || '') ? '简体中文' : 'English';
       const langOptions = [
@@ -614,7 +620,7 @@
           h(
             'span',
             { className: packInstalled ? 'settingsBadge ready' : 'settingsBadge' },
-            packInstalled ? tr('offlineInstalled', state.drawio.offlinePackFiles || 1) : tr('offlineMissing'),
+            packInstalled ? state.drawio.offlinePackVersion ? tr('offlineVersion', state.drawio.offlinePackVersion) : tr('offlineInstalled', state.drawio.offlinePackFiles || 1) : tr('offlineMissing'),
           ),
           h(
             'div',
@@ -661,47 +667,50 @@
         'div',
         { className: 'settingsSection', id: 'dgSection-drawio' },
         h('h3', null, tr('secDrawio')),
-        buildSegmentedRow(
-          tr('lblTheme'),
-          'drawio.theme',
-          [
-            ['auto', tr('optAuto')],
-            ['light', tr('optLight')],
-            ['dark', tr('optDark')],
-          ],
-          state.drawio.theme,
-        ),
-        buildSegmentedRow(
-          tr('lblUi'),
-          'drawio.ui',
-          [
-            ['kennedy', tr('uiKennedy')],
-            ['simple', tr('uiSimple')],
-            ['min', tr('uiMin')],
-            ['atlas', tr('uiAtlas')],
-            ['sketch', tr('uiSketch')],
-          ],
-          state.drawio.ui,
-        ),
-        buildSegmentedRow(
-          tr('lblSvgColor'),
-          'drawio.svgColorScheme',
-          [
-            ['auto', tr('svgAuto')],
-            ['light', tr('svgLight')],
-            ['dark', tr('svgDark')],
-          ],
-          state.drawio.svgColorScheme,
-        ),
-        buildSegmentedRow(
-          tr('lblOfflineMode'),
-          'drawio.offlineMode',
-          [
-            ['auto', tr('offAuto')],
-            ['online', tr('offOnline')],
-            ['offline', tr('offLocal')],
-          ],
-          state.drawio.offlineMode || 'auto',
+        buildList(
+          buildSegmentedRow(
+            tr('lblTheme'),
+            'drawio.theme',
+            [
+              ['auto', tr('optAuto')],
+              ['light', tr('optLight')],
+              ['dark', tr('optDark')],
+            ],
+            state.drawio.theme,
+          ),
+          buildSegmentedRow(
+            tr('lblUi'),
+            'drawio.ui',
+            [
+              ['fusion', tr('uiFusion')],
+              ['kennedy', tr('uiKennedy')],
+              ['simple', tr('uiSimple')],
+              ['min', tr('uiMin')],
+              ['atlas', tr('uiAtlas')],
+              ['sketch', tr('uiSketch')],
+            ],
+            state.drawio.ui,
+          ),
+          buildSegmentedRow(
+            tr('lblSvgColor'),
+            'drawio.svgColorScheme',
+            [
+              ['auto', tr('svgAuto')],
+              ['light', tr('svgLight')],
+              ['dark', tr('svgDark')],
+            ],
+            state.drawio.svgColorScheme,
+          ),
+          buildSegmentedRow(
+            tr('lblOfflineMode'),
+            'drawio.offlineMode',
+            [
+              ['auto', tr('offAuto')],
+              ['online', tr('offOnline')],
+              ['offline', tr('offLocal')],
+            ],
+            state.drawio.offlineMode || 'auto',
+          ),
         ),
         h(
           'div',
@@ -714,41 +723,59 @@
       );
 
       // 3. Mermaid & Preview section
+      /** @type {Array<[string, string]>} */
+      const mermaidThemes = [
+        ['auto', 'DrawNext'],
+        ['classic', tr('mmdClassic')],
+        ['forest', tr('mmdForest')],
+        ['neutral', tr('mmdNeutral')],
+      ];
+      if (['default', 'dark', 'base'].includes(state.preview.mermaidTheme)) {
+        // The remaining Mermaid themes are set in the VS Code settings.
+        mermaidThemes.push([state.preview.mermaidTheme, state.preview.mermaidTheme]);
+      }
       const secPreview = h(
         'div',
         { className: 'settingsSection', id: 'dgSection-preview' },
         h('h3', null, tr('secPreview')),
-        buildSegmentedRow(
-          tr('lblMermaidTheme'),
-          'mermaid.theme',
-          [
-            ['auto', tr('optAuto')],
-            ['default', tr('mmdDefault')],
-            ['dark', tr('optDark')],
-            ['forest', tr('mmdForest')],
-            ['neutral', tr('mmdNeutral')],
-          ],
-          state.preview.mermaidTheme,
-        ),
-        buildSegmentedRow(
-          tr('lblMermaidLook'),
-          'mermaid.look',
-          [
-            ['classic', tr('lookClassic')],
-            ['handDrawn', tr('lookHandDrawn')],
-          ],
-          state.preview.mermaidLook || 'classic',
-        ),
-        buildSegmentedRow(
-          tr('lblPngScale'),
-          'preview.pngScale',
-          [
-            ['1', '1x'],
-            ['2', '2x (Retina)'],
-            ['3', '3x'],
-            ['4', '4x'],
-          ],
-          String(state.preview.pngScale),
+        buildList(
+          buildSegmentedRow(
+            tr('lblMermaidTheme'),
+            'mermaid.theme',
+            mermaidThemes,
+            state.preview.mermaidTheme,
+          ),
+          buildSegmentedRow(
+            tr('lblMermaidLook'),
+            'mermaid.look',
+            [
+              ['classic', tr('lookClassic')],
+              ['handDrawn', tr('lookHandDrawn')],
+            ],
+            state.preview.mermaidLook || 'classic',
+          ),
+          buildSegmentedRow(
+            tr('lblMermaidLines'),
+            'mermaid.lines',
+            [
+              ['rounded', tr('linesRounded')],
+              ['orthogonal', tr('linesOrthogonal')],
+              ['curved', tr('linesCurved')],
+              ['oblique', tr('linesOblique')],
+            ],
+            state.preview.mermaidLines || 'rounded',
+          ),
+          buildSegmentedRow(
+            tr('lblPngScale'),
+            'preview.pngScale',
+            [
+              ['1', '1x'],
+              ['2', '2x (Retina)'],
+              ['3', '3x'],
+              ['4', '4x'],
+            ],
+            String(state.preview.pngScale),
+          ),
         ),
         h(
           'div',
@@ -777,26 +804,28 @@
         'div',
         { className: 'settingsSection', id: 'dgSection-plantuml' },
         h('h3', null, tr('secPlantuml')),
-        buildSegmentedRow(
-          tr('lblRender'),
-          'plantuml.render',
-          [
-            ['auto', tr('rndAuto')],
-            ['local', tr('rndLocal')],
-            ['server', tr('rndServer')],
-          ],
-          state.plantuml.render,
-        ),
-        buildSegmentedRow(
-          tr('lblExportSave'),
-          'exportOnSave',
-          [
-            ['off', tr('expOff')],
-            ['svg', 'SVG'],
-            ['png', 'PNG'],
-            ['pdf', 'PDF'],
-          ],
-          state.plantuml.exportOnSave,
+        buildList(
+          buildSegmentedRow(
+            tr('lblRender'),
+            'plantuml.render',
+            [
+              ['auto', tr('rndAuto')],
+              ['local', tr('rndLocal')],
+              ['server', tr('rndServer')],
+            ],
+            state.plantuml.render,
+          ),
+          buildSegmentedRow(
+            tr('lblExportSave'),
+            'exportOnSave',
+            [
+              ['off', tr('expOff')],
+              ['svg', 'SVG'],
+              ['png', 'PNG'],
+              ['pdf', 'PDF'],
+            ],
+            state.plantuml.exportOnSave,
+          ),
         ),
         h(
           'div',
@@ -831,28 +860,35 @@
             'button',
             {
               type: 'button',
+              role: 'tab',
+              'aria-controls': section.id,
               dataset: { target: section.id, fid: `nav-${section.id}` },
-              onClick: () => section.scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'auto' : 'smooth' }),
+              onClick: () => openPage(section.id),
             },
             tr(names[/** @type {keyof typeof names} */ (section.id.replace('dgSection-', ''))]),
           ),
         ),
       );
       navEl.setAttribute('aria-label', tr('title'));
-      syncNav();
+      showPage();
     }
 
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    contentEl.addEventListener('scroll', syncNav, { passive: true });
     searchInput.addEventListener('input', () => {
       applyFilter();
       contentEl.scrollTop = 0;
-      syncNav();
     });
-    radioKeys(langQuick);
+    navEl.addEventListener('keydown', (e) => {
+      const tabs = /** @type {HTMLButtonElement[]} */ (Array.from(navEl.querySelectorAll('button')));
+      const idx = tabs.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (idx >= 0 && step !== 0) {
+        e.preventDefault();
+        const next = tabs[(idx + step + tabs.length) % tabs.length];
+        next.click();
+        next.focus();
+      }
+    });
 
-    zhQuickBtn.addEventListener('click', () => sendUpdate('language', 'Simplified Chinese'));
-    enQuickBtn.addEventListener('click', () => sendUpdate('language', 'English'));
     openExtBtn.addEventListener('click', () => opts.postMessage({ type: 'openExtensionSettings' }));
 
     function open() {
@@ -866,7 +902,7 @@
       opts.postMessage({ type: 'requestSettings' });
       opts.onVisibilityChange?.(true);
       setTimeout(() => {
-        (closeBtn || zhQuickBtn).focus();
+        (closeBtn || searchInput).focus();
       }, 20);
     }
 

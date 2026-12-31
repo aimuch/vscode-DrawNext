@@ -26,13 +26,23 @@ function getOrComputeStaticDataUri(cacheKey: string, computeSvg: () => string): 
   const svg = computeSvg();
   const dataUri = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
   staticSvgDataUriCache.set(cacheKey, dataUri);
-  if (staticSvgDataUriCache.size > 64) {
+  if (staticSvgDataUriCache.size > 128) {
     const oldest = staticSvgDataUriCache.keys().next().value;
     if (oldest !== undefined) {
       staticSvgDataUriCache.delete(oldest);
     }
   }
   return dataUri;
+}
+
+/** Both colour versions are in the page and CSS picks one, so a theme switch needs no re-render. */
+function themedImage(kind: string, source: string, alt: string, render: (dark: boolean) => string): string {
+  return [false, true]
+    .map((dark) => {
+      const src = getOrComputeStaticDataUri(`${kind}\0${dark}\0${source}`, () => render(dark));
+      return `<img class="drawnext-on-${dark ? 'dark' : 'light'}" src="${src}" alt="${alt}">`;
+    })
+    .join('');
 }
 
 function scheduleMarkdownRefresh(): void {
@@ -188,31 +198,32 @@ export function mermaidMarkdownPlugin(md: MarkdownIt): MarkdownIt {
     if (lang === 'mermaid' && cfg.get<boolean>('markdown.mermaid', true)) {
       const theme = md.utils.escapeHtml(cfg.get<string>('mermaid.theme', 'auto'));
       const look = cfg.get<string>('mermaid.look', 'classic') === 'handDrawn' ? 'handDrawn' : 'classic';
-      return `<div class="drawnext-mermaid code-line"${line} data-mermaid-theme="${theme}" data-mermaid-look="${look}">${md.utils.escapeHtml(token.content)}</div>\n`;
+      const lines = md.utils.escapeHtml(cfg.get<string>('mermaid.lines', 'rounded'));
+      return `<div class="drawnext-mermaid code-line"${line} data-mermaid-theme="${theme}" data-mermaid-look="${look}" data-mermaid-lines="${lines}">${md.utils.escapeHtml(token.content)}</div>\n`;
     }
     if ((lang === 'plantuml' || lang === 'puml') && cfg.get<boolean>('markdown.plantuml', true)) {
       return renderPlantUmlFence(md, token.content, line, resolveMarkdownBaseDir(env));
     }
     if ((lang === 'dot' || lang === 'graphviz') && cfg.get<boolean>('markdown.dot', true)) {
       try {
-        const dataUri = getOrComputeStaticDataUri(`dot\0${token.content}`, () => renderDotToSvgOffline(token.content));
-        return `<div class="drawnext-plantuml drawnext-dot code-line"${line}><img src="${dataUri}" alt="Graphviz DOT diagram"></div>\n`;
+        const img = themedImage('dot', token.content, 'Graphviz DOT diagram', (dark) => renderDotToSvgOffline(token.content, { dark }));
+        return `<div class="drawnext-plantuml drawnext-dot code-line"${line}>${img}</div>\n`;
       } catch (err) {
         return `<div class="drawnext-plantuml code-line"${line}><pre class="drawnext-error">${md.utils.escapeHtml((err as Error).message)}</pre></div>\n`;
       }
     }
     if ((lang === 'wavedrom' || lang === 'bitfield') && cfg.get<boolean>('markdown.wavedrom', true)) {
       try {
-        const dataUri = getOrComputeStaticDataUri(`wavedrom\0${token.content}`, () => renderWaveDromToSvg(token.content));
-        return `<div class="drawnext-plantuml drawnext-wavedrom code-line"${line}><img src="${dataUri}" alt="WaveDrom diagram"></div>\n`;
+        const img = themedImage('wavedrom', token.content, 'WaveDrom diagram', (dark) => renderWaveDromToSvg(token.content, { dark }));
+        return `<div class="drawnext-plantuml drawnext-wavedrom code-line"${line}>${img}</div>\n`;
       } catch (err) {
         return `<div class="drawnext-plantuml code-line"${line}><pre class="drawnext-error">${md.utils.escapeHtml((err as Error).message)}</pre></div>\n`;
       }
     }
     if (lang === 'd2' && cfg.get<boolean>('markdown.d2', true)) {
       try {
-        const dataUri = getOrComputeStaticDataUri(`d2\0${token.content}`, () => renderD2ToSvgOffline(token.content));
-        return `<div class="drawnext-plantuml drawnext-d2 code-line"${line}><img src="${dataUri}" alt="D2 diagram"></div>\n`;
+        const img = themedImage('d2', token.content, 'D2 diagram', (dark) => renderD2ToSvgOffline(token.content, { dark }));
+        return `<div class="drawnext-plantuml drawnext-d2 code-line"${line}>${img}</div>\n`;
       } catch (err) {
         return `<div class="drawnext-plantuml code-line"${line}><pre class="drawnext-error">${md.utils.escapeHtml((err as Error).message)}</pre></div>\n`;
       }

@@ -16,62 +16,56 @@ body {
   flex-direction: column;
 }
 
+/* Floats over the diagram, so the whole panel belongs to the picture. */
 #toolbar {
-  flex: none;
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  z-index: 14;
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
-  gap: 4px;
-  height: 44px;
+  gap: 2px;
+  max-width: calc(100% - 16px);
   box-sizing: border-box;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--dg-border);
-  background: color-mix(in srgb, var(--dg-surface) 82%, var(--dg-background));
-  user-select: none;
-  overflow-x: auto;
-  scrollbar-width: none;
+  padding: 4px;
+  border-radius: 14px;
+  transform: translateX(-50%);
+  animation: none;
 }
 
-#toolbar::-webkit-scrollbar {
-  display: none;
+#toolbar .dg-btn {
+  --dg-btn-h: 30px;
+  border-radius: 10px;
+  color: var(--dg-foreground);
 }
 
-#zoomLabel {
-  min-width: 54px;
-  padding: 0 6px;
+#toolbar #zoomLabel {
+  min-width: 50px;
+  padding: 0 4px;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
 
-.toolbar-dropdown {
-  position: relative;
-  flex: none;
-}
-
-#bgToggle .dg-chevron,
-#exportMenuBtn .dg-chevron {
-  width: 14px;
-  height: 14px;
-  margin-left: -2px;
-  opacity: 0.7;
-  transition: transform var(--dg-base) var(--dg-ease);
-}
-
 #toolbar .dg-btn[aria-expanded='true'] {
   background: var(--dg-accent);
-  color: var(--dg-foreground);
 }
 
-#toolbar .dg-btn[aria-expanded='true'] .dg-chevron {
-  transform: rotate(180deg);
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* shadcn DropdownMenu content */
 .dg-menu {
   position: fixed;
   min-width: 220px;
-  padding: 4px;
-  border-radius: var(--dg-radius-md);
+  padding: 5px;
+  overflow-y: auto;
+  border-radius: 12px;
   background: var(--vscode-menu-background, var(--dg-popover));
   color: var(--vscode-menu-foreground, var(--dg-popover-foreground));
   border: 1px solid var(--vscode-menu-border, var(--dg-border));
@@ -80,7 +74,6 @@ body {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  transform-origin: top left;
   animation: dg-pop-in var(--dg-base) var(--dg-ease);
 }
 
@@ -139,9 +132,49 @@ body {
   opacity: 0.75;
 }
 
-/* Radio items: the check mark only shows on the current choice. */
-.dg-menu-item[role='menuitemradio'][aria-checked='false'] > .dg-icon {
-  visibility: hidden;
+.dg-menu-item[aria-checked='false'] > .dg-check {
+  display: none;
+}
+
+/* One row of swatches: the choice is visible without opening a second menu. */
+.bg-options {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 6px 0 8px;
+  font-size: 12.5px;
+}
+
+.bg-options .btn-label {
+  flex: 1;
+  margin: 0 10px 0 6px;
+  white-space: nowrap;
+}
+
+.bg-options > .dg-icon {
+  color: var(--dg-muted-foreground);
+}
+
+.bg-options button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+
+.bg-options button:is(:hover, :focus-visible) {
+  background: var(--dg-accent);
+}
+
+.bg-options button[aria-checked='true'] {
+  box-shadow: inset 0 0 0 2px var(--dg-ring);
 }
 
 .bg-swatch {
@@ -150,7 +183,7 @@ body {
   height: 16px;
   box-sizing: border-box;
   border: 1px solid var(--dg-border-strong);
-  border-radius: var(--dg-radius-xs);
+  border-radius: 50%;
   background: linear-gradient(135deg, #ffffff 50%, #1e1e1e 50%);
 }
 
@@ -172,6 +205,11 @@ body {
   background: var(--vscode-menu-separatorBackground, var(--dg-border));
 }
 
+/* Only there for files with several diagrams or pages. */
+.nav-cluster:has(> #info:empty):has(> #prevItem[hidden]) {
+  display: none;
+}
+
 .nav-cluster {
   display: inline-flex;
   align-items: center;
@@ -191,88 +229,29 @@ body {
   display: none;
 }
 
-.toolbar-spacer {
-  flex: 1 1 auto;
-  min-width: 8px;
-}
-
 #spinner {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  display: inline-grid;
+  place-items: center;
   flex: none;
-  height: 22px;
-  padding: 0 8px;
-  margin-right: 2px;
-  border-radius: var(--dg-radius-full);
-  background: var(--dg-muted);
+  width: 30px;
+  height: 30px;
   color: var(--dg-muted-foreground);
-  font-size: 11.5px;
-  animation: dg-fade-up var(--dg-base) var(--dg-ease);
 }
 
-/* Progressive disclosure: labels collapse into icon-only buttons as the panel narrows. */
-@media (max-width: 1080px) {
-  #spinner .btn-label,
-  #fit .btn-label,
-  #mapToggle .btn-label,
-  #findToggle .btn-label,
-  #presentToggle .btn-label,
-  #lockToggle .btn-label {
-    display: none;
-  }
-  #fit,
-  #mapToggle,
-  #findToggle,
-  #presentToggle,
-  #lockToggle {
-    padding: 0;
-    width: var(--dg-btn-h);
-  }
-}
-
-@media (max-width: 680px) {
-  #toolbar {
-    gap: 2px;
-    padding: 0 6px;
-  }
-  #bgToggle .btn-label,
-  #bgToggle .dg-chevron,
-  #exportMenuBtn .btn-label,
-  #spinner .btn-label {
-    display: none;
-  }
-  #bgToggle {
-    padding: 0;
-    width: var(--dg-btn-h);
-  }
-  #exportMenuBtn {
-    padding: 0 6px;
-  }
-  .dg-sep {
-    margin: 0 2px;
-  }
-}
-
-/* The percentage button opens the full zoom menu, so the steppers can go first. */
-@media (max-width: 500px) {
+/* The percentage opens the full zoom menu, so the steppers can go first. */
+@media (max-width: 360px) {
   #zoomOut,
-  #zoomIn,
-  #aiStudioBtn .btn-label,
-  #toolbar .dg-sep {
+  #zoomIn {
     display: none;
-  }
-  #toolbar #zoomLabel {
-    border-radius: var(--dg-radius-sm);
   }
 }
 
 body {
-  /* PlantUML and light Mermaid themes assume a white page by default. */
+  /* PlantUML and light themes assume a white page. */
   --stage-bg: #ffffff;
 }
 
-body[data-kind='mermaid'][data-theme='dark'][data-bg='auto'] {
+body[data-theme='dark'][data-bg='auto'] {
   --stage-bg: var(--vscode-editor-background);
 }
 
@@ -561,13 +540,25 @@ foreignObject.drawnext-search-active > * {
 .dg-float {
   border: 1px solid var(--dg-border);
   border-radius: var(--dg-radius-lg);
-  background: color-mix(in srgb, var(--dg-popover) 90%, transparent);
+  background: color-mix(in srgb, var(--dg-popover) 76%, transparent);
   color: var(--dg-popover-foreground);
   box-shadow: var(--dg-shadow-float);
-  backdrop-filter: blur(10px) saturate(1.2);
-  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+  backdrop-filter: blur(20px) saturate(1.6);
   user-select: none;
   animation: dg-fade-up var(--dg-base) var(--dg-ease);
+}
+
+body.vscode-high-contrast .dg-float,
+body.vscode-high-contrast-light .dg-float {
+  background: var(--dg-popover);
+  backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .dg-float {
+    background: var(--dg-popover);
+    backdrop-filter: none;
+  }
 }
 
 .dg-float .dg-sep {
@@ -633,7 +624,7 @@ foreignObject.drawnext-search-active > * {
 #minimap {
   position: absolute;
   right: 12px;
-  bottom: 12px;
+  bottom: 14px;
   width: 184px;
   height: 124px;
   z-index: 10;
@@ -670,12 +661,19 @@ foreignObject.drawnext-search-active > * {
   pointer-events: none;
 }
 
+/* Where the toolbar would reach the minimap, the map moves above it. */
+@media (max-width: 760px) {
+  body:not(.presentation-mode) #minimap {
+    bottom: 64px;
+  }
+}
+
 /* shadcn Alert (destructive) */
 #error {
   position: absolute;
   left: 12px;
   right: 12px;
-  bottom: 12px;
+  bottom: 66px;
   z-index: 15;
   max-height: 40%;
   overflow: auto;
@@ -709,20 +707,16 @@ foreignObject.drawnext-search-active > * {
 #aiFixBtn {
   position: absolute;
   right: 24px;
-  bottom: 22px;
+  bottom: 76px;
   z-index: 16;
   box-shadow: var(--dg-shadow-sm);
   animation: dg-fade-up var(--dg-base) var(--dg-ease);
 }
 
-#aiStudioBtn .btn-label {
-  letter-spacing: 0.02em;
-}
-
 /* Empty state */
 #empty {
   position: absolute;
-  inset: 44px 0 0 0;
+  inset: 0 0 56px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -775,10 +769,10 @@ body.presentation-mode #toolbar {
 
 #walkthroughHud {
   position: absolute;
-  bottom: 16px;
+  bottom: 66px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 15;
+  z-index: 13;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -786,6 +780,10 @@ body.presentation-mode #toolbar {
   border-radius: var(--dg-radius-full);
   font-size: 12px;
   animation-name: dg-hud-rise;
+}
+
+body.presentation-mode #walkthroughHud {
+  bottom: 16px;
 }
 
 @keyframes dg-hud-rise {
@@ -827,7 +825,8 @@ body.presentation-mode #toolbar {
 }
 
 @media (max-width: 560px) {
-  #walkthroughHud {
+  #walkthroughHud,
+  body.presentation-mode #walkthroughHud {
     bottom: auto;
     top: 10px;
     max-width: calc(100% - 24px);

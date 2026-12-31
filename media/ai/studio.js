@@ -77,6 +77,7 @@
   const settingsDrawer = window.createDrawNextSettingsDrawer
     ? // @ts-ignore
       window.createDrawNextSettingsDrawer({
+        page: 'ai',
         postMessage: (/** @type {any} */ m) => vscode.postMessage(m),
       })
     : null;
@@ -97,8 +98,7 @@
   let hasPriorResult = false;
   /** @type {{ uri: string; label: string; format: string; hasDiagnostics: boolean; diagnostics: string; pages?: string[]; selectedPageIndex?: number } | null} */
   let boundTarget = null;
-  let currentMermaidTheme = 'default';
-  let currentMermaidLook = 'classic';
+  let currentMermaidStyle = { theme: 'drawnext' };
   let studioZoom = 1;
   /** @type {Array<{ id: number; label: string; format: string }>} */
   let studioVersions = [];
@@ -276,7 +276,7 @@
     }
   }
 
-  async function renderDiagramPreview(/** @type {{ renderKind: string; payload: string; mermaidTheme?: string; mermaidLook?: string }} */ preview) {
+  async function renderDiagramPreview(/** @type {{ renderKind: string; payload: string; mermaidStyle?: any }} */ preview) {
     if (!preview || !preview.payload) {
       previewCanvas.replaceChildren();
       return;
@@ -284,17 +284,8 @@
     if (preview.renderKind === 'mermaid') {
       const seq = ++renderSeq;
       try {
-        const mermaid = await mermaidLoader.load();
-        const theme = preview.mermaidTheme || currentMermaidTheme || 'default';
-        const look = preview.mermaidLook || currentMermaidLook || 'classic';
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: 'strict',
-          theme: theme === 'auto' ? (document.body.classList.contains('vscode-dark') ? 'dark' : 'default') : theme,
-          look: look === 'handDrawn' ? 'handDrawn' : 'classic',
-        });
-        const out = await mermaid.render(`aiStudioMmd_${seq}`, preview.payload);
-        if (seq === renderSeq) sanitizeAndMountSvg(out.svg);
+        const svg = await mermaidLoader.render(`aiStudioMmd_${seq}`, preview.payload, preview.mermaidStyle || currentMermaidStyle);
+        if (seq === renderSeq) sanitizeAndMountSvg(svg);
       } catch (err) {
         if (seq !== renderSeq) return;
         const msg = err instanceof Error ? err.message : String(err);
@@ -647,11 +638,8 @@
         if (msg.settings && settingsDrawer) {
           settingsDrawer.setState(msg.settings);
         }
-        if (msg.mermaidTheme) {
-          currentMermaidTheme = msg.mermaidTheme;
-        }
-        if (msg.mermaidLook) {
-          currentMermaidLook = msg.mermaidLook;
+        if (msg.mermaidStyle) {
+          currentMermaidStyle = msg.mermaidStyle;
         }
         if (guidelinesBadge) {
           guidelinesBadge.hidden = false;
