@@ -418,7 +418,14 @@ test('VS Code shortcuts work while the draw.io editor has focus', async () => {
   try {
     const uri = file('architecture.drawio');
     await openDrawio(uri);
-    const focusCanvas = () => cdp.clickWebview(0.6, 0.75);
+    // Right after loading, a click can still land on the page around draw.io, so repeat it until draw.io got it.
+    const inDrawio = (expression) => evalInTarget(isDrawioFrame, expression);
+    const focusCanvas = () =>
+      waitFor('draw.io received the click', async () => {
+        await inDrawio(`window.itClicked = false; window.addEventListener('mousedown', () => { window.itClicked = true; }, { capture: true, once: true });`);
+        await cdp.clickWebview(0.6, 0.75);
+        return inDrawio('window.itClicked');
+      }, 10000);
 
     await focusCanvas();
     await cdp.key('P', 'KeyP', 80, PRIMARY | 8);
@@ -520,6 +527,9 @@ test('IntelliSense, formatting, URL generation, batch export, source extraction 
   fs.unlinkSync(dioSvgUri.fsPath);
 });
 
+const isDrawioFrame = (t) => /embed\.diagrams\.net/.test(t.url || '');
+
+/** Runs code in the first matching page; undefined if there is none, or if it closes meanwhile. */
 async function evalInTarget(predicate, expression) {
   const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
   const target = targets.find((t) => predicate(t) && t.webSocketDebuggerUrl);
@@ -527,21 +537,19 @@ async function evalInTarget(predicate, expression) {
     return undefined;
   }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
   try {
     const res = await new Promise((resolve, reject) => {
+      ws.onerror = ws.onclose = () => resolve(undefined);
+      ws.onopen = () =>
+        ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
       ws.onmessage = (ev) => {
         const m = JSON.parse(ev.data);
         if (m.id === 1) {
           m.error ? reject(new Error(JSON.stringify(m.error))) : resolve(m.result);
         }
       };
-      ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
     });
-    return res.result.value;
+    return res?.result.value;
   } finally {
     ws.close();
   }
@@ -553,8 +561,8 @@ test('Settings Drawer, runtime Chinese/English switching, and Draw.io GitHub bad
     // 1. Open Draw.io, verify bottom-right GitHub icon is hidden via configure CSS, and open Settings Drawer
     const uri = file('architecture.drawio');
     await openDrawio(uri);
-    const ghState = await evalInTarget(
-      (t) => /embed\.diagrams\.net/.test(t.url || ''),
+    const ghState = await waitFor('draw.io inspected', () => evalInTarget(
+      isDrawioFrame,
       `(() => {
         const els = [...document.querySelectorAll('a[href*="github"], img[src*="github"], [title*="GitHub"]')];
         const corner = [...document.querySelectorAll('a, img, div')].filter((e) => {
@@ -567,11 +575,9 @@ test('Settings Drawer, runtime Chinese/English switching, and Draw.io GitHub bad
           corner,
         };
       })()`,
-    );
+    ), 10000);
     console.log('      draw.io corner inspection:', JSON.stringify(ghState));
-    if (ghState) {
-      assert.equal(ghState.visibleGithubNodes.length, 0, 'no visible GitHub badge inside draw.io');
-    }
+    assert.equal(ghState.visibleGithubNodes.length, 0, 'no visible GitHub badge inside draw.io');
 
     // Open slide-in Settings Drawer over active Draw.io editor
     await vscode.commands.executeCommand('drawNext.openSettings');

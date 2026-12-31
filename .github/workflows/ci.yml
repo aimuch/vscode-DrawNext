@@ -82,10 +82,11 @@ jobs:
       - name: Run integration tests
         run: xvfb-run -a npm run test:integration
 
-  # Every push (or manual dispatch) on main replaces the rolling "nightly" pre-release with the new VSIX.
+  # Every push (or manual dispatch) on main replaces the rolling "nightly" pre-release with the new VSIX,
+  # once the integration tests pass.
   nightly:
     name: Publish nightly build
-    needs: build
+    needs: [build, integration]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -107,7 +108,7 @@ jobs:
         run: |
           SHORT_SHA=${GITHUB_SHA::7}
           cat > notes.md <<EOF
-          Automatic build of \`main\` at ${GITHUB_SHA} (version ${VERSION}). Replaced on every push to \`main\`.
+          Automatic build of \`main\` at ${GITHUB_SHA} (version ${VERSION}). Replaced on every push to \`main\` that passes all tests.
 
           **Install:** download \`${FILE}\`, then in VS Code open the Extensions view → \`…\` menu → **Install from VSIX…**, or run:
 

@@ -17,7 +17,7 @@ DrawNext 是一个全功能 AI 驱动的工程架构与硬件图表 VS Code 插�
 
 在 [Releases](https://github.com/aimuch/vscode-DrawNext/releases) 页面下载 `.vsix` 安装包：
 
-- **nightly**：`main` 分支每次推送后自动构建的最新版本（每次推送都会替换）。
+- **nightly**：`main` 分支上最近一次通过全部测试的自动构建（每次推送并通过测试后替换）。
 - **vX.Y.Z**：正式版本。
 
 然后在 VS Code 扩展视图右上角的 `…` 菜单中选择「从 VSIX 安装…」，或者在终端运行：
@@ -184,7 +184,7 @@ GitHub Actions（`.github/workflows/ci.yml`）在每次推送和 Pull Request �
 
 1. 类型检查、单元测试，并打包 `.vsix`（作为构建产物上传）。
 2. 在 Linux 上用真实 VS Code 跑集成测试（虚拟显示器，需要联网）。
-3. 推送到 `main` 后，用新的 `.vsix` 替换 Releases 中的 **nightly** 预发布版本。
+3. 推送到 `main` 且集成测试通过后，用新的 `.vsix` 替换 Releases 中的 **nightly** 预发布版本。
 4. 推送 `v*` 标签后发布正式版本：标签必须与 `package.json` 的版本一致，发布说明取自 `CHANGELOG.md` 中对应版本的章节，且集成测试通过后才会发布。
 
 发布新版本：
