@@ -229,6 +229,7 @@ class DiagramPreview {
   private selection: BlockSelectionState = { mode: 'cursor', line: undefined };
   private pageIndex = 0;
   private fullScreen = false;
+  private layoutChange: Promise<void> = Promise.resolve();
   /** Number of editor groups when this one was maximised for the presentation; 0 if it was not. */
   private maximizedAmong = 0;
   uri: vscode.Uri;
@@ -412,6 +413,12 @@ class DiagramPreview {
       return;
     }
     this.fullScreen = on;
+    // One change at a time: leaving while entering is still under way would mix up the toggles.
+    this.layoutChange = this.layoutChange.then(() => this.applyFullScreen(on)).catch(() => undefined);
+    return this.layoutChange;
+  }
+
+  private async applyFullScreen(on: boolean): Promise<void> {
     // Editor commands act on the active group; none of them is essential, so failures are ignored.
     const run = async (command: string) => vscode.commands.executeCommand(`workbench.action.${command}`).then(undefined, () => undefined);
     if (on) {

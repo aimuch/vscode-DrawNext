@@ -1574,6 +1574,12 @@ test('line style, floating toolbar, camera moves, settings pages and full-screen
     await waitFor('presentation fills the window', async () => (await width()) > before * 1.5, 5000);
     await inWebview('presentation ended', `const b = doc.getElementById('exitPresentBtn'); if (b && doc.body.classList.contains('presentation-mode')) b.click(); return !!b;`);
     await waitFor('layout restored', async () => Math.abs((await width()) - before) < 5, 5000);
+
+    // Leaving before the window has finished changing gives the layout back too.
+    await inWebview('quick presentation', `const b = doc.getElementById('presentToggle'); if (!b) return false; b.click(); doc.getElementById('exitPresentBtn').click(); return true;`);
+    await sleep(2000);
+    const after = await width();
+    assert.ok(Math.abs(after - before) < 5, `layout after a quick exit: ${after}, before: ${before}`);
     assert.equal(vscode.window.tabGroups.all.length, 2);
   } finally {
     await cfg.update('mermaid.lines', undefined, vscode.ConfigurationTarget.Global);
